@@ -20,6 +20,7 @@ use super::common::KmResult;
 use super::commservice::VmCommService;
 use super::hmac::VmDeviceHmac;
 use super::provisioning::VmProvisioning;
+use super::remotely_provisioned_component::VmRemotelyProvisionedComponent;
 use super::retrieve_key_material::VmRetrieveKeyMaterial;
 use super::rpc::{SharedVmTrustyRpc, VmTrustyRpc};
 use super::secure_deletion_secret_manager::VmSecureDeletionSecretManager;
@@ -46,10 +47,11 @@ use tipc::{service_dispatcher, wrap_service, Manager, PortCfg};
 use vmm_obj::get_vmm_obj;
 use zerocopy::FromBytes;
 
-const MAX_CONNECTION_COUNT: usize = 3;
-const PORT_COUNT: usize = 3;
+const MAX_CONNECTION_COUNT: usize = 4;
+const PORT_COUNT: usize = 4;
 const COMMSERVICE_PORT: &str = "com.android.trusty.keymint.commservice";
 const PROVISIONING_PORT: &str = "android.trusty.provisioning.IProvisioning/security_vm_keymint";
+const REMOTELY_PROVISIONED_COMPONENT_PORT: &str = "IRemotelyProvisionedComponent/default";
 const SECURECLOCK_PORT: &str = "android.hardware.security.secureclock.ISecureClock/default";
 
 fn get_field<'a>(
@@ -203,12 +205,14 @@ service_dispatcher! {
     enum KmServiceDispatcher {
         KmCommService,
         KmProvisioningService,
+        KmRemotelyProvisionedComponentService,
         KmSecureClockService,
     }
 }
 
 wrap_service!(KmCommService(RpcServer: UnbufferedService));
 wrap_service!(KmProvisioningService(RpcServer: UnbufferedService));
+wrap_service!(KmRemotelyProvisionedComponentService(RpcServer: UnbufferedService));
 wrap_service!(KmSecureClockService(RpcServer: UnbufferedService));
 
 fn register_service_on_port<T>(
@@ -249,6 +253,13 @@ pub fn start_keymint_ta() -> KmResult<()> {
     let provisioning_rpc_server = RpcServer::new(vm_provisioning.as_binder());
     let km_provisioning = KmProvisioningService(provisioning_rpc_server);
 
+    let vm_remotely_provisioned_component =
+        VmRemotelyProvisionedComponent::new_binder(shared_ta.clone());
+    let remotely_provisioned_component_rpc_server =
+        RpcServer::new(vm_remotely_provisioned_component.as_binder());
+    let km_remotely_provisioned_component =
+        KmRemotelyProvisionedComponentService(remotely_provisioned_component_rpc_server);
+
     let vm_secureclock = VmSecureClock::new_binder(shared_ta);
     let secureclock_rpc_server = RpcServer::new(vm_secureclock.as_binder());
     let km_secureclock = KmSecureClockService(secureclock_rpc_server);
@@ -265,6 +276,11 @@ pub fn start_keymint_ta() -> KmResult<()> {
         &mut dispatcher,
         PROVISIONING_PORT,
         Rc::new(km_provisioning),
+    )?;
+    register_service_on_port::<KmRemotelyProvisionedComponentService>(
+        &mut dispatcher,
+        REMOTELY_PROVISIONED_COMPONENT_PORT,
+        Rc::new(km_remotely_provisioned_component),
     )?;
     register_service_on_port::<KmSecureClockService>(
         &mut dispatcher,

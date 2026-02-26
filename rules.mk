@@ -70,6 +70,7 @@ MODULE_RUSTFLAGS += \
 
 MODULE_LIBRARY_DEPS += \
 	frameworks/native/libs/binder/trusty/rust/rpcbinder \
+	hardware/interfaces/security/rkp/aidl \
 	hardware/interfaces/security/see/devicestate/aidl \
 	hardware/interfaces/security/secureclock/aidl \
 	trusty/kernel/lib/shared/android_firmware \

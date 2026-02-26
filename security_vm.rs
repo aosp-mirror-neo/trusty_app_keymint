@@ -21,6 +21,7 @@ mod commservice;
 mod hmac;
 mod ipc_manager;
 mod provisioning;
+mod remotely_provisioned_component;
 mod retrieve_key_material;
 mod rpc;
 mod secret_file;
