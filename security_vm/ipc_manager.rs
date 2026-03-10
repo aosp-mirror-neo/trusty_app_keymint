@@ -19,6 +19,7 @@
 use super::common::KmResult;
 use super::commservice::VmCommService;
 use super::hmac::VmDeviceHmac;
+use super::keymint_device::VmKeyMintDevice;
 use super::provisioning::VmProvisioning;
 use super::remotely_provisioned_component::VmRemotelyProvisionedComponent;
 use super::retrieve_key_material::VmRetrieveKeyMaterial;
@@ -47,9 +48,10 @@ use tipc::{service_dispatcher, wrap_service, Manager, PortCfg};
 use vmm_obj::get_vmm_obj;
 use zerocopy::FromBytes;
 
-const MAX_CONNECTION_COUNT: usize = 4;
-const PORT_COUNT: usize = 4;
+const MAX_CONNECTION_COUNT: usize = 5;
+const PORT_COUNT: usize = 5;
 const COMMSERVICE_PORT: &str = "com.android.trusty.keymint.commservice";
+const KEYMINT_DEVICE_PORT: &str = "android.hardware.security.keymint.IKeyMintDevice/default";
 const PROVISIONING_PORT: &str = "android.trusty.provisioning.IProvisioning/security_vm_keymint";
 const REMOTELY_PROVISIONED_COMPONENT_PORT: &str = "IRemotelyProvisionedComponent/default";
 const SECURECLOCK_PORT: &str = "android.hardware.security.secureclock.ISecureClock/default";
@@ -200,6 +202,7 @@ fn keymint_ta(rpc: Arc<VmTrustyRpc>) -> KmResult<KeyMintTa> {
 service_dispatcher! {
     enum KmServiceDispatcher {
         KmCommService,
+        KmDeviceService,
         KmProvisioningService,
         KmRemotelyProvisionedComponentService,
         KmSecureClockService,
@@ -207,6 +210,7 @@ service_dispatcher! {
 }
 
 wrap_service!(KmCommService(RpcServer: UnbufferedService));
+wrap_service!(KmDeviceService(RpcServer: UnbufferedService));
 wrap_service!(KmProvisioningService(RpcServer: UnbufferedService));
 wrap_service!(KmRemotelyProvisionedComponentService(RpcServer: UnbufferedService));
 wrap_service!(KmSecureClockService(RpcServer: UnbufferedService));
@@ -245,6 +249,10 @@ pub fn start_keymint_ta() -> KmResult<()> {
     let comm_service_rpc_server = RpcServer::new(vm_comm_service.as_binder());
     let km_comm_service = KmCommService(comm_service_rpc_server);
 
+    let vm_keymint_device = VmKeyMintDevice::new_binder(shared_ta.clone());
+    let keymint_device_rpc_server = RpcServer::new(vm_keymint_device.as_binder());
+    let km_device = KmDeviceService(keymint_device_rpc_server);
+
     let vm_provisioning = VmProvisioning::new_binder(shared_ta.clone(), rpc);
     let provisioning_rpc_server = RpcServer::new(vm_provisioning.as_binder());
     let km_provisioning = KmProvisioningService(provisioning_rpc_server);
@@ -267,6 +275,11 @@ pub fn start_keymint_ta() -> KmResult<()> {
         &mut dispatcher,
         COMMSERVICE_PORT,
         Rc::new(km_comm_service),
+    )?;
+    register_service_on_port::<KmDeviceService>(
+        &mut dispatcher,
+        KEYMINT_DEVICE_PORT,
+        Rc::new(km_device),
     )?;
     register_service_on_port::<KmProvisioningService>(
         &mut dispatcher,
