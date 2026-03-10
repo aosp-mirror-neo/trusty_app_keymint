@@ -22,9 +22,6 @@
 use super::common::KmResult;
 use android_hardware_security_see_devicestate::aidl::android::hardware::security::see::devicestate::IDeviceState::IDeviceState;
 use android_hardware_security_see_devicestate::binder::{Result, Strong};
-use android_hardware_security_see_storage::aidl::android::hardware::security::see::storage::{
-    ISecureStorage::ISecureStorage
-};
 use secure_storage_aidl_wrapper::{SecureStorage, Availability, Filesystem, Integrity, Session};
 use kmr_common::km_err;
 use service_manager::wait_for_interface;
@@ -32,9 +29,6 @@ use hwcrypto_thal::{HwCryptoKey, IHwCryptoKey};
 
 const DEVICE_STATE_SERVICE_NAME: &str =
     "android.hardware.security.see.devicestate.IDeviceState/default";
-
-const DEFAULT_SECURE_STORAGE_SERVICE_NAME: &str =
-    "android.hardware.security.see.storage.ISecureStorage/default";
 const HW_CRYPTO_KEY_SERVICE_NAME: &str =
     "android.hardware.security.see.hwcrypto.IHwCryptoKey/default";
 
@@ -45,7 +39,19 @@ pub(super) fn new_device_state() -> Result<Strong<dyn IDeviceState>> {
     Ok(wait_for_interface::<dyn IDeviceState>(DEVICE_STATE_SERVICE_NAME)?)
 }
 
+#[cfg(feature = "use_in_memory_storage_mock")]
 pub(super) fn new_secure_storage() -> KmResult<SecureStorage> {
+    let storage = secure_storage_mock::SecureStorageMock::default().to_binder();
+    Ok(SecureStorage::new(storage))
+}
+
+#[cfg(not(feature = "use_in_memory_storage_mock"))]
+pub(super) fn new_secure_storage() -> KmResult<SecureStorage> {
+    use android_hardware_security_see_storage::aidl::android::hardware::security::see::storage::ISecureStorage::ISecureStorage;
+
+    const DEFAULT_SECURE_STORAGE_SERVICE_NAME: &str =
+        "android.hardware.security.see.storage.ISecureStorage/default";
+
     let storage = wait_for_interface::<dyn ISecureStorage>(DEFAULT_SECURE_STORAGE_SERVICE_NAME)
         .map_err(|e| km_err!(SecureHwCommunicationFailed, "{:?}", e))?;
     Ok(SecureStorage::new(storage))

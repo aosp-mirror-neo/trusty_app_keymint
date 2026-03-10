@@ -68,6 +68,14 @@ ifeq (true,$(call TOBOOL,$(KEYMINT_WITH_TRUSTED_HAL)))
 MODULE_RUSTFLAGS += \
 	--cfg 'feature="security_vm_km_w_trusted_hal"'
 
+ifeq (true,$(call TOBOOL,$(WITH_IN_MEMORY_STORAGE_MOCK)))
+MODULE_RUSTFLAGS += \
+	--cfg 'feature="use_in_memory_storage_mock"'
+
+MODULE_LIBRARY_DEPS += \
+	trusty/user/base/lib/secure-storage-mock-rust
+endif
+
 MODULE_LIBRARY_DEPS += \
 	frameworks/native/libs/binder/trusty/rust/rpcbinder \
 	hardware/interfaces/security/rkp/aidl \
