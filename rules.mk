@@ -106,6 +106,7 @@ MODULE_RUSTFLAGS += \
 	--cfg 'feature="desktop_trusty"'
 
 MODULE_LIBRARY_DEPS += \
+	frameworks/native/libs/binder/trusty/rust/rpcbinder \
 	trusty/user/desktop/lib/keymint_ta
 endif
 

@@ -17,8 +17,7 @@
 //! Trusty handler for TEE-specific IPC connections.
 use crate::ipc_manager_common::{
     KEYMINT_MAX_BUFFER_LENGTH, KM_NS_LEGACY_TIPC_SRV_PORT, KM_NS_TIPC_SRV_PORT,
-    KM_SEC_TIPC_SRV_PORT, KMLegacyService, KMSecureService, KMService, MAX_CONNECTION_COUNT,
-    PORT_COUNT,
+    KM_SEC_TIPC_SRV_PORT, KMLegacyService, KMSecureService, KMService,
 };
 use alloc::rc::Rc;
 use core::cell::RefCell;
@@ -26,6 +25,15 @@ use keymint_access_policy::KEYMINT_ACCESSIBLE_UUIDS;
 use kmr_common::{Error, crypto, km_err};
 use kmr_ta::{HardwareInfo, KeyMintTa, RpcInfo};
 use tipc::{Manager, PortCfg, service_dispatcher};
+
+/// Maximum connection count for this TA:
+/// - Gatekeeper
+/// - Fingerprint
+/// - FaceAuth
+/// - Widevine
+/// - Non-secure world.
+const MAX_CONNECTION_COUNT: usize = 5;
+const PORT_COUNT: usize = 3;
 
 service_dispatcher! {
     enum KMServiceDispatcher {

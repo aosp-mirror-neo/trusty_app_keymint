@@ -47,15 +47,6 @@ pub(crate) const KM_NS_TIPC_SRV_PORT: &str = "com.android.trusty.keymint";
 pub(crate) const KM_SEC_TIPC_SRV_PORT: &str = "com.android.trusty.keymaster.secure";
 /// Port that handles legacy style keymint/keymaster messages
 pub(crate) const KM_NS_LEGACY_TIPC_SRV_PORT: &str = "com.android.trusty.keymaster";
-/// Port count for this TA (as above).
-pub(crate) const PORT_COUNT: usize = 3;
-/// Maximum connection count for this TA:
-/// - Gatekeeper
-/// - Fingerprint
-/// - FaceAuth
-/// - Widevine
-/// - Non-secure world.
-pub(crate) const MAX_CONNECTION_COUNT: usize = 5;
 
 pub(crate) const KEYMINT_MAX_BUFFER_LENGTH: usize = 4096;
 pub(crate) const KEYMINT_MAX_MESSAGE_CONTENT_SIZE: usize = 4000;
