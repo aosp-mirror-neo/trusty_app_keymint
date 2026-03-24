@@ -16,7 +16,7 @@
 //! Implementation of the `RetrieveRpcArtifacts` trait for the KeyMint Security VM.
 
 use super::common::KmResult;
-use crate::TrustyRpc;
+use crate::{RequireUdsCertificates, TrustyRpc};
 use alloc::sync::Arc;
 use hwbcc::{get_bcc, HwBccMode, HWBCC_MAX_RESP_PAYLOAD_LENGTH};
 use kmr_common::{crypto, rpc_err};
@@ -38,7 +38,12 @@ impl VmTrustyRpc {
     /// Create a new `VmTrustyRpc`.
     pub(super) fn new(rng: &mut dyn crypto::Rng) -> Self {
         Self {
-            inner: TrustyRpc::new_with_signer_name(rng, "placeholder_ignored"),
+            // TODO(b/498740406): Decouple VmTrustyRpc from TrustyRpc
+            inner: TrustyRpc::new_with_signer_name(
+                rng,
+                "placeholder_ignored",
+                RequireUdsCertificates(false),
+            ),
             uds_certs: Mutex::new(Vec::new()),
         }
     }

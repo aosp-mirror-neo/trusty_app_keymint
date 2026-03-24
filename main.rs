@@ -106,6 +106,7 @@ fn main() {
         rpc: Box::new(TrustyRpc::new_with_signer_name(
             &mut TrustyRng::default(),
             desktop_keymint::uds_signer_name(),
+            keymint::RequireUdsCertificates(true),
         )),
     };
     keymint::handle_port_connections(hw_info, RpcInfo::V3(rpc_info_v3), imp, dev)

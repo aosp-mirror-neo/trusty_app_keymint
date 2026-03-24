@@ -25,6 +25,10 @@ use kmr_ta::device::{
 use kmr_ta::rkp::serialize_cbor;
 use kmr_wire::{cbor::value::Value, rpc};
 
+/// Wrapper for UDS certificate requirements.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RequireUdsCertificates(pub bool);
+
 pub struct TrustyRpc {
     /// A randomly generated, ephemeral key for HMAC operations.
     /// When KeyMint is running in a VM, this key is generated once upon instantiation
@@ -33,20 +37,26 @@ pub struct TrustyRpc {
     /// SignerName is a string identifier that indicates both the signing
     /// authority as well as the format of the UdsCertChain.
     uds_signer_name: &'static str,
+    /// Return errors if UDS certificates are not configured.
+    require_uds_certificates: RequireUdsCertificates,
 }
 
 impl TrustyRpc {
     /// Create a new `TrustyRpc` with the default `GSMIRkpSecp384r1` UDS signer
     /// name.
     pub fn new(rng: &mut dyn crypto::Rng) -> Self {
-        Self::new_with_signer_name(rng, "GSMIRkpSecp384r1")
+        Self::new_with_signer_name(rng, "GSMIRkpSecp384r1", RequireUdsCertificates(false))
     }
 
     /// Create a new `TrustyRpc` with the provided `uds_signer_name`.
-    pub fn new_with_signer_name(rng: &mut dyn crypto::Rng, uds_signer_name: &'static str) -> Self {
+    pub fn new_with_signer_name(
+        rng: &mut dyn crypto::Rng,
+        uds_signer_name: &'static str,
+        require_uds_certificates: RequireUdsCertificates,
+    ) -> Self {
         let mut ephemeral_hmac_key = [0u8; 32];
         rng.fill_bytes(&mut ephemeral_hmac_key);
-        Self { ephemeral_hmac_key, uds_signer_name }
+        Self { ephemeral_hmac_key, uds_signer_name, require_uds_certificates }
     }
 }
 
@@ -88,7 +98,11 @@ impl RetrieveRpcArtifacts for TrustyRpc {
             }
             Err(err) => {
                 log::warn!("Failed to read UDS certificates: {err:?}");
-                serialize_cbor(&Value::Map(Vec::new()))
+                if self.require_uds_certificates.0 {
+                    Err(rpc_err!(Failed, "Failed to read UDS certificates {:?}", err))
+                } else {
+                    serialize_cbor(&Value::Map(Vec::new()))
+                }
             }
         }?;
         let pub_dice_artifacts =

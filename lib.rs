@@ -41,7 +41,7 @@ pub use keys::legacy::TrustyLegacyKeyBlobHandler;
 pub use keys::TrustyKeys;
 pub use monotonic_clock::TrustyMonotonicClock;
 pub use rng::TrustyRng;
-pub use rpc::TrustyRpc;
+pub use rpc::{RequireUdsCertificates, TrustyRpc};
 pub use secure_deletion_secret_manager::{SharedSddManager, TrustySecureDeletionSecretManager};
 pub use secure_storage_manager::{AttestationIds, AttestationIdsNonEmpty, CertSignInfo};
 
