@@ -189,8 +189,13 @@ fn keymint_ta(rpc: Arc<VmTrustyRpc>) -> KmResult<KeyMintTa> {
     let mut ta = KeyMintTa::new(hw_info, RpcInfo::V3(rpc_info_v3), imp, dev);
     ta.set_device_hmac(Box::new(VmDeviceHmac::new(hw_crypto_key.into())));
 
-    let boot_info = boot_info_from_dt()?;
-    ta.set_boot_info(boot_info)?;
+    // TODO(b/496466715): Make Root of Trust parsing optional until KeyMint RoT forwarding
+    // via device tree is supported for pixel devices.
+    boot_info_from_dt()
+        .and_then(|info| ta.set_boot_info(info))
+        .inspect_err(|e| log::warn!("failed to set boot info: {e:?}"))
+        .ok();
+
     Ok(ta)
 }
 
