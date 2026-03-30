@@ -15,31 +15,32 @@
 //! Implementation of HwCryptoHmac for the hwcrypto_thal crate.
 
 use crate::error::Result;
-use crate::{HwCryptoKey, KeySlot, OpaqueKey};
+use crate::{HwCryptoKey, HwCryptoOperations, KeySlot, OpaqueKey};
 use alloc::vec::Vec;
 
-/// An implementation helper that uses the HwCryptoKey struct.
+/// An implementation helper for HMAC operations, initialized using `HwCryptoKey`.
 ///
 /// In this implementation, no clear Device HMAC key is returned.
 /// The MAC is computed via the IHwCryptoOperations HAL.
 #[derive(Debug)]
 pub struct HwCryptoHmac {
-    hw_crypto_key: HwCryptoKey,
+    hw_crypto_ops: HwCryptoOperations,
     authtoken_hmac_key: OpaqueKey,
 }
 
 impl HwCryptoHmac {
-    /// Creates a new HwCryptoHmac object. This method makes an IPC call and may return an error if
+    /// Creates a new HwCryptoHmac object. This method makes IPC calls and may return an error if
     /// it fails.
     pub fn new(hw_crypto_key: HwCryptoKey) -> Result<Self> {
+        let hw_crypto_ops = HwCryptoOperations(hw_crypto_key.get_hwcrypto_operations()?);
         let authtoken_hmac_key =
             hw_crypto_key.get_keyslot_data(KeySlot::KEYMINT_SHARED_HMAC_KEY)?;
-        Ok(Self { hw_crypto_key, authtoken_hmac_key })
+        Ok(Self { hw_crypto_ops, authtoken_hmac_key })
     }
 
     /// Calculates the HMAC over the data using the agreed device HMAC key managed by
     /// the IHwCryptoKey Trusted HAL.
     pub fn hmac(&self, data: &[u8]) -> Result<Vec<u8>> {
-        self.hw_crypto_key.hmac(self.authtoken_hmac_key.clone(), data)
+        self.hw_crypto_ops.hmac(self.authtoken_hmac_key.clone(), data)
     }
 }

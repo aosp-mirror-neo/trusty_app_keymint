@@ -58,6 +58,49 @@ pub use hmac::HwCryptoHmac;
 /// A strong reference to an opaque hardware-bound key.
 pub type OpaqueKey = Strong<dyn IOpaqueKey>;
 
+/// Encapsulates `IHwCryptoOperations` binder connection.
+#[derive(Debug)]
+pub(crate) struct HwCryptoOperations(Strong<dyn IHwCryptoOperations>);
+
+impl HwCryptoOperations {
+    /// Computes an HMAC for the given `context` data using an opaque hardware key.
+    ///
+    /// This method constructs and processes a command list for the `IHwCryptoOperations` HAL
+    /// to perform the HMAC operation entirely within Trusted HAL, without exposing the key
+    /// material.
+    pub(crate) fn hmac(&self, key: OpaqueKey, context: &[u8]) -> Result<Vec<u8>> {
+        // Build the command list.
+        let hmac_parameters = HmacOperationParameters { key: Some(key) };
+        let op_parameters = OperationParameters::Hmac(hmac_parameters);
+        let operations = vec![
+            CryptoOperation::DataOutput(OperationData::DataBuffer(Vec::new())),
+            CryptoOperation::SetOperationParameters(op_parameters),
+            CryptoOperation::DataInput(OperationData::DataBuffer(context.to_vec())),
+            CryptoOperation::Finish(None),
+        ];
+        let mut crypto_sets = vec![CryptoOperationSet { context: None, operations }];
+
+        // Execute the command list.
+        self.0.processCommandList(&mut crypto_sets)?;
+
+        let result_set = crypto_sets
+            .into_iter()
+            .next()
+            .ok_or(Error::Unexpected("Hardware returned no operation sets".to_string()))?;
+        let output_op = result_set
+            .operations
+            .into_iter()
+            .next()
+            .ok_or(Error::Unexpected("Operation set was empty".to_string()))?;
+        match output_op {
+            CryptoOperation::DataOutput(OperationData::DataBuffer(mac)) => Ok(mac),
+            _ => Err(Error::Unexpected(
+                "First operation was not the expected DataOutput".to_string(),
+            )),
+        }
+    }
+}
+
 /// A client for the `IHwCryptoKey` Trusted HAL.
 ///
 /// This struct holds a strong reference to the remote binder service, providing
@@ -122,45 +165,6 @@ impl HwCryptoKey {
     /// Retrieves the opaque keyslot material from the given key slot.
     pub fn get_keyslot_data(&self, slot: KeySlot) -> Result<OpaqueKey> {
         Ok(self.inner.getKeyslotData(slot)?)
-    }
-
-    /// Computes an HMAC for the given `context` data using an opaque hardware key.
-    ///
-    /// This method constructs and processes a command list for the `IHwCryptoOperations` HAL
-    /// to perform the HMAC operation entirely within Trusted HAL, without exposing the key
-    /// material.
-    pub fn hmac(&self, key: OpaqueKey, context: &[u8]) -> Result<Vec<u8>> {
-        let hw_crypto_op = self.get_hwcrypto_operations()?;
-
-        // Build the command list.
-        let hmac_parameters = HmacOperationParameters { key: Some(key) };
-        let op_parameters = OperationParameters::Hmac(hmac_parameters);
-        let operations = vec![
-            CryptoOperation::DataOutput(OperationData::DataBuffer(Vec::new())),
-            CryptoOperation::SetOperationParameters(op_parameters),
-            CryptoOperation::DataInput(OperationData::DataBuffer(context.to_vec())),
-            CryptoOperation::Finish(None),
-        ];
-        let mut crypto_sets = vec![CryptoOperationSet { context: None, operations }];
-
-        // Execute the command list.
-        hw_crypto_op.processCommandList(&mut crypto_sets)?;
-
-        let result_set = crypto_sets
-            .into_iter()
-            .next()
-            .ok_or(Error::Unexpected("Hardware returned no operation sets".to_string()))?;
-        let output_op = result_set
-            .operations
-            .into_iter()
-            .next()
-            .ok_or(Error::Unexpected("Operation set was empty".to_string()))?;
-        match output_op {
-            CryptoOperation::DataOutput(OperationData::DataBuffer(mac)) => Ok(mac),
-            _ => Err(Error::Unexpected(
-                "First operation was not the expected DataOutput".to_string(),
-            )),
-        }
     }
 
     /// Derives a key that is bound to the client's current DICE policy.
