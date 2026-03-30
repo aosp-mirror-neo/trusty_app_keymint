@@ -14,10 +14,9 @@
 
 //! Implementation of HwCryptoHmac for the hwcrypto_thal crate.
 
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::{HwCryptoKey, KeySlot, OpaqueKey};
 use alloc::vec::Vec;
-use once_cell::unsync::OnceCell;
 
 /// An implementation helper that uses the HwCryptoKey struct.
 ///
@@ -26,23 +25,21 @@ use once_cell::unsync::OnceCell;
 #[derive(Debug)]
 pub struct HwCryptoHmac {
     hw_crypto_key: HwCryptoKey,
-    authtoken_hmac_key: OnceCell<OpaqueKey>,
-}
-
-impl From<HwCryptoKey> for HwCryptoHmac {
-    fn from(hw_crypto_key: HwCryptoKey) -> Self {
-        Self { hw_crypto_key, authtoken_hmac_key: OnceCell::new() }
-    }
+    authtoken_hmac_key: OpaqueKey,
 }
 
 impl HwCryptoHmac {
-    /// Calculates the HMAC over the data using the agreed device HMAC key managed by
-    /// the IHwCryptoKey Trusted HAL
-    pub fn hmac(&self, data: &[u8]) -> Result<Vec<u8>> {
-        let cached = self.authtoken_hmac_key.get_or_try_init::<_, Error>(|| {
-            self.hw_crypto_key.get_keyslot_data(KeySlot::KEYMINT_SHARED_HMAC_KEY)
-        })?;
+    /// Creates a new HwCryptoHmac object. This method makes an IPC call and may return an error if
+    /// it fails.
+    pub fn new(hw_crypto_key: HwCryptoKey) -> Result<Self> {
+        let authtoken_hmac_key =
+            hw_crypto_key.get_keyslot_data(KeySlot::KEYMINT_SHARED_HMAC_KEY)?;
+        Ok(Self { hw_crypto_key, authtoken_hmac_key })
+    }
 
-        self.hw_crypto_key.hmac(cached.clone(), data)
+    /// Calculates the HMAC over the data using the agreed device HMAC key managed by
+    /// the IHwCryptoKey Trusted HAL.
+    pub fn hmac(&self, data: &[u8]) -> Result<Vec<u8>> {
+        self.hw_crypto_key.hmac(self.authtoken_hmac_key.clone(), data)
     }
 }

@@ -18,7 +18,6 @@
 #![no_std]
 
 extern crate alloc;
-extern crate once_cell;
 
 use alloc::string::ToString;
 use alloc::vec;

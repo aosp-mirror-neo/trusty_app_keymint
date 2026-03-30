@@ -17,7 +17,7 @@
 //! Implementation of `DeviceHmac` trait for the KeyMint Security VM.
 
 use super::common::KmResult;
-use hwcrypto_thal::HwCryptoHmac;
+use hwcrypto_thal::{HwCryptoHmac, HwCryptoKey};
 use kmr_common::{crypto, km_err};
 use kmr_ta::device::DeviceHmac;
 
@@ -26,8 +26,11 @@ pub(super) struct VmDeviceHmac(HwCryptoHmac);
 
 impl VmDeviceHmac {
     /// Creates a new `VmDeviceHmac` instance.
-    pub(super) fn new(hw_crypto_hmac: HwCryptoHmac) -> Self {
-        Self(hw_crypto_hmac)
+    pub(super) fn new(hw_crypto_key: HwCryptoKey) -> KmResult<Self> {
+        let hw_crypto_hmac = HwCryptoHmac::new(hw_crypto_key).map_err(|e| {
+            km_err!(SecureHwCommunicationFailed, "HwCryptoHmac::new operation failed: {:?}", e)
+        })?;
+        Ok(Self(hw_crypto_hmac))
     }
 }
 

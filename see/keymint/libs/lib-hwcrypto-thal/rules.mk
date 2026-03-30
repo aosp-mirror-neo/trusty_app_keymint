@@ -22,7 +22,6 @@ MODULE_SRCS := \
     $(LOCAL_DIR)/src/lib.rs
 
 MODULE_LIBRARY_DEPS += \
-    $(call FIND_CRATE,once_cell) \
     $(call FIND_CRATE,thiserror) \
     trusty/user/app/sample/hwcryptohal/aidl/rust \
 

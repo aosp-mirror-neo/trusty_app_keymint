@@ -189,7 +189,7 @@ fn keymint_ta(rpc: Arc<VmTrustyRpc>) -> KmResult<KeyMintTa> {
     let hw_crypto_key = trusted_hal::new_hw_crypto_key()?;
     let dev = device_impl(rpc, hw_crypto_key.clone())?;
     let mut ta = KeyMintTa::new(hw_info, RpcInfo::V3(rpc_info_v3), imp, dev);
-    ta.set_device_hmac(Box::new(VmDeviceHmac::new(hw_crypto_key.into())));
+    ta.set_device_hmac(Box::new(VmDeviceHmac::new(hw_crypto_key)?));
 
     // TODO(b/496466715): Make Root of Trust parsing optional until KeyMint RoT forwarding
     // via device tree is supported for pixel devices.
