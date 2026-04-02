@@ -28,18 +28,12 @@ use android_hardware_security_rkp::aidl::android::hardware::security::keymint::{
     RpcHardwareInfo::RpcHardwareInfo,
 };
 use android_hardware_security_rkp::binder::{self, Status};
-use core::cell::RefCell;
+use core::cell::{RefCell, RefMut};
 use fragile::Fragile;
+use kmr_common::{Error, ErrorKind};
 use kmr_ta::KeyMintTa;
-use kmr_wire::{
-    rpc as kmr_rpc,
-    rpc::ErrorCode as RpcErrorCode,
-    types::{
-        GenerateCertificateRequestV2Request, GenerateEcdsaP256KeyPairRequest,
-        GetRpcHardwareInfoRequest, PerformOpReq, PerformOpResponse, PerformOpRsp,
-    },
-    AsCborValue,
-};
+use kmr_wire::{rpc as kmr_rpc, rpc::ErrorCode as RpcErrorCode};
+use log::error;
 
 /// Implementation of the `IRemotelyProvisionedComponent` binder for KeyMint.
 pub(super) struct VmRemotelyProvisionedComponent {
@@ -56,56 +50,41 @@ impl VmRemotelyProvisionedComponent {
         BnRemotelyProvisionedComponent::new_binder(service, binder::BinderFeatures::default())
     }
 
-    fn execute_req(&self, req: PerformOpReq) -> binder::Result<PerformOpResponse> {
-        let mut ta = self
-            .km_ta
-            .get()
-            .try_borrow_mut()
-            .expect("KeyMintTa TA is already borrowed; re-entrant call detected!");
-
-        let req_data = req
-            .into_vec()
-            .map_err(|_| Status::new_exception(binder::ExceptionCode::BAD_PARCELABLE, None))?;
-
-        let rsp_data = ta.process(&req_data);
-        PerformOpResponse::from_slice(&rsp_data)
-            .map_err(|_| Status::new_exception(binder::ExceptionCode::BAD_PARCELABLE, None))
+    fn try_borrow_ta(&self) -> binder::Result<RefMut<'_, KeyMintTa>> {
+        self.km_ta.get().try_borrow_mut().map_err(|_| {
+            Status::new_exception_str(
+                binder::ExceptionCode::TRANSACTION_FAILED,
+                Some("KeyMintTa TA is already borrowed; re-entrant call detected!"),
+            )
+        })
     }
 }
 
-fn km_error_to_binder_status(error_code: i32, msg: &str) -> Status {
-    let service_specific_code = match error_code {
-        code if code == RpcErrorCode::InvalidMac as i32 => STATUS_INVALID_MAC,
-        code if code == RpcErrorCode::Removed as i32 => STATUS_REMOVED,
+fn km_error_to_binder_status(e: Error, context: &str) -> Status {
+    error!("{}: {:?}", context, e);
+    let service_specific_code = match e.kind() {
+        ErrorKind::Rpc(RpcErrorCode::InvalidMac, _) => STATUS_INVALID_MAC,
+        ErrorKind::Rpc(RpcErrorCode::Removed, _) => STATUS_REMOVED,
         _ => STATUS_FAILED,
     };
 
-    Status::new_service_specific_error_str(service_specific_code, Some(msg))
+    Status::new_service_specific_error_str(service_specific_code, Some(context))
 }
 
-// TODO(b/491053680): Remove serialization code and use the kmr_ta method directly
-// once all methods for IRemotelyProvisionedComponent are made public.
 impl IRemotelyProvisionedComponent for VmRemotelyProvisionedComponent {
     fn getHardwareInfo(&self) -> binder::Result<RpcHardwareInfo> {
-        let req = PerformOpReq::RpcGetHardwareInfo(GetRpcHardwareInfoRequest {});
-        let response = self.execute_req(req)?;
-        match response.rsp {
-            Some(PerformOpRsp::RpcGetHardwareInfo(result)) => Ok(RpcHardwareInfo {
-                versionNumber: result.ret.version_number,
-                rpcAuthorName: result.ret.rpc_author_name,
-                supportedEekCurve: result.ret.supported_eek_curve as i32,
-                uniqueId: result.ret.unique_id,
-                supportedNumKeysInCsr: result.ret.supported_num_keys_in_csr,
-            }),
-            None => Err(km_error_to_binder_status(
-                response.error_code,
-                "getHardwareInfo failed in VmRemotelyProvisionedComponent",
-            )),
-            _ => Err(Status::new_exception_str(
-                binder::ExceptionCode::ILLEGAL_STATE,
-                Some("Invalid or unexpected response from Service VM"),
-            )),
-        }
+        let ta = self.try_borrow_ta()?;
+        let hw_info = ta.get_rpc_hardware_info().map_err(|e| {
+            km_error_to_binder_status(e, "getHardwareInfo failed in VmRemotelyProvisionedComponent")
+        })?;
+
+        Ok(RpcHardwareInfo {
+            versionNumber: hw_info.version_number,
+            rpcAuthorName: hw_info.rpc_author_name,
+            supportedEekCurve: hw_info.supported_eek_curve as i32,
+            uniqueId: hw_info.unique_id,
+            supportedNumKeysInCsr: hw_info.supported_num_keys_in_csr,
+        })
     }
 
     fn generateEcdsaP256KeyPair(
@@ -113,24 +92,18 @@ impl IRemotelyProvisionedComponent for VmRemotelyProvisionedComponent {
         test_mode: bool,
         maced_public_key: &mut MacedPublicKey,
     ) -> binder::Result<Vec<u8>> {
-        let req = PerformOpReq::RpcGenerateEcdsaP256KeyPair(GenerateEcdsaP256KeyPairRequest {
-            test_mode,
-        });
-        let response = self.execute_req(req)?;
-        match response.rsp {
-            Some(PerformOpRsp::RpcGenerateEcdsaP256KeyPair(result)) => {
-                *maced_public_key = MacedPublicKey { macedKey: result.maced_public_key.maced_key };
-                Ok(result.ret)
-            }
-            None => Err(km_error_to_binder_status(
-                response.error_code,
-                "generateEcdsaP256KeyPair failed in VmRemotelyProvisionedComponent",
-            )),
-            _ => Err(Status::new_exception_str(
-                binder::ExceptionCode::ILLEGAL_STATE,
-                Some("Invalid or unexpected response from Service VM for keypair generation"),
-            )),
-        }
+        let mut ta = self.try_borrow_ta()?;
+        let rpc_test_mode = kmr_rpc::TestMode(test_mode);
+        let (kmr_maced_pk, private_key_blob) =
+            ta.generate_ecdsa_p256_keypair(rpc_test_mode).map_err(|e| {
+                km_error_to_binder_status(
+                    e,
+                    "generateEcdsaP256KeyPair failed in VmRemotelyProvisionedComponent",
+                )
+            })?;
+
+        *maced_public_key = MacedPublicKey { macedKey: kmr_maced_pk.maced_key };
+        Ok(private_key_blob)
     }
 
     fn generateCertificateRequest(
@@ -153,26 +126,16 @@ impl IRemotelyProvisionedComponent for VmRemotelyProvisionedComponent {
         keys_to_sign: &[MacedPublicKey],
         challenge: &[u8],
     ) -> binder::Result<Vec<u8>> {
+        let ta = self.try_borrow_ta()?;
         let kmr_keys_to_sign: Vec<kmr_rpc::MacedPublicKey> = keys_to_sign
             .iter()
             .map(|k| kmr_rpc::MacedPublicKey { maced_key: k.macedKey.clone() })
             .collect();
-        let req =
-            PerformOpReq::RpcGenerateCertificateV2Request(GenerateCertificateRequestV2Request {
-                keys_to_sign: kmr_keys_to_sign,
-                challenge: challenge.to_vec(),
-            });
-        let response = self.execute_req(req)?;
-        match response.rsp {
-            Some(PerformOpRsp::RpcGenerateCertificateV2Request(result)) => Ok(result.ret),
-            None => Err(km_error_to_binder_status(
-                response.error_code,
+        ta.generate_cert_req_v2(kmr_keys_to_sign, challenge).map_err(|e| {
+            km_error_to_binder_status(
+                e,
                 "generateCertificateRequestV2 failed in VmRemotelyProvisionedComponent",
-            )),
-            _ => Err(Status::new_exception_str(
-                binder::ExceptionCode::ILLEGAL_STATE,
-                Some("Invalid or unexpected response from Service VM for CSR V2"),
-            )),
-        }
+            )
+        })
     }
 }
