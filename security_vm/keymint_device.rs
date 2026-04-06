@@ -35,14 +35,14 @@ use kmr_wire::{
     AsCborValue,
     keymint::{ErrorCode, KeyParam},
     types::{
-        AddRngEntropyRequest, ConvertStorageKeyToEphemeralRequest, DeleteAllKeysRequest,
+        AddRngEntropyRequest, BeginRequest, ConvertStorageKeyToEphemeralRequest, DeleteAllKeysRequest,
         DeleteKeyRequest, EarlyBootEndedRequest, GenerateKeyRequest, GetHardwareInfoRequest,
         GetKeyCharacteristicsRequest, GetRootOfTrustChallengeRequest, GetRootOfTrustRequest,
         ImportKeyRequest, ImportWrappedKeyRequest, PerformOpReq, PerformOpResponse, PerformOpRsp,
         SendRootOfTrustRequest, SetAdditionalAttestationInfoRequest, UpgradeKeyRequest,
     },
-
 };
+use super::operation::VmKeyMintOperation;
 
 fn aidl_to_wire_key_params(params: &[KeyParameter]) -> binder::Result<Vec<KeyParam>> {
     params
@@ -299,13 +299,47 @@ impl IKeyMintDevice for VmKeyMintDevice {
 
     fn begin(
         &self,
-        _purpose: KeyPurpose,
-        _key_blob: &[u8],
-        _params: &[KeyParameter],
-        _auth_token: Option<&HardwareAuthToken>,
+        purpose: KeyPurpose,
+        key_blob: &[u8],
+        params: &[KeyParameter],
+        auth_token: Option<&HardwareAuthToken>,
     ) -> binder::Result<BeginResult> {
-        // TODO(b/485121271): Implement begin and IKeyMintOperation.
-        unimplemented!("begin is not implemented")
+        let wire_purpose = purpose.try_innto().map_err(failed_conversion)?;
+
+        let wire_params = aidl_to_wire_key_params(params)?;
+
+        let wire_auth_token =
+            auth_token.cloned().map(|at| at.try_innto()).transpose().map_err(failed_conversion)?;
+
+        let req = PerformOpReq::DeviceBegin(BeginRequest {
+            purpose: wire_purpose,
+            key_blob: key_blob.to_vec(),
+            params: wire_params,
+            auth_token: wire_auth_token,
+        });
+
+        let response = self.execute_req(req)?;
+
+        match response.rsp {
+            Some(PerformOpRsp::DeviceBegin(result)) => {
+                let operation_binder =
+                    VmKeyMintOperation::new_binder(self.km_ta.clone(), result.ret.op_handle);
+
+                Ok(BeginResult {
+                    challenge: result.ret.challenge,
+                    params: result.ret.params.innto(),
+                    operation: Some(operation_binder),
+                })
+            }
+            None => Err(Status::new_service_specific_error_str(
+                response.error_code,
+                Some("begin failed in VmKeyMintDevice"),
+            )),
+            _ => Err(Status::new_exception_str(
+                ExceptionCode::ILLEGAL_STATE,
+                Some("unexpected response from Keymint TA for begin"),
+            )),
+        }
     }
 
     fn deviceLocked(
