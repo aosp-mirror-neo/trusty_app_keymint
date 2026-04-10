@@ -16,9 +16,8 @@
 //! Implementation of the `RetrieveRpcArtifacts` trait for the KeyMint Security VM.
 
 use super::common::KmResult;
-use crate::{RequireUdsCertificates, TrustyRpc};
 use alloc::sync::Arc;
-use hwbcc::{get_bcc, HwBccMode, HWBCC_MAX_RESP_PAYLOAD_LENGTH};
+use hwbcc::{get_bcc, sign_data, HwBccMode, SigningAlgorithm, HWBCC_MAX_RESP_PAYLOAD_LENGTH};
 use kmr_common::{crypto, rpc_err};
 use kmr_ta::device::{
     CsrSigningAlgorithm, DiceInfo, PubDiceArtifacts, RetrieveRpcArtifacts, RpcV2Req,
@@ -26,26 +25,20 @@ use kmr_ta::device::{
 use kmr_wire::rpc;
 use std::sync::Mutex;
 
-/// A wrapper around `TrustyRpc` for use in a VM environment.
+/// Implementation of RPC artifact retrieval for the Security VM environment.
 pub(super) struct VmTrustyRpc {
-    /// The underlying `TrustyRpc` instance that handles HMAC and signing.
-    inner: TrustyRpc,
+    /// Ephemeral key for HMAC operations.
+    /// This key is generated once per-boot to ensure VM-bound security for RKP.
+    hmac_key: [u8; 32],
     /// Buffer for UDS certificates.
     uds_certs: Mutex<Vec<u8>>,
 }
 
 impl VmTrustyRpc {
-    /// Create a new `VmTrustyRpc`.
     pub(super) fn new(rng: &mut dyn crypto::Rng) -> Self {
-        Self {
-            // TODO(b/498740406): Decouple VmTrustyRpc from TrustyRpc
-            inner: TrustyRpc::new_with_signer_name(
-                rng,
-                "placeholder_ignored",
-                RequireUdsCertificates(false),
-            ),
-            uds_certs: Mutex::new(Vec::new()),
-        }
+        let mut hmac_key = [0u8; 32];
+        rng.fill_bytes(&mut hmac_key);
+        Self { hmac_key, uds_certs: Mutex::new(Vec::new()) }
     }
 
     /// Sets the CBOR-encoded UDS certificates
@@ -60,20 +53,24 @@ pub(super) struct SharedVmTrustyRpc(pub Arc<VmTrustyRpc>);
 impl RetrieveRpcArtifacts for SharedVmTrustyRpc {
     fn derive_bytes_from_hbk(
         &self,
-        hkdf: &dyn crypto::Hkdf,
-        context: &[u8],
-        output_len: usize,
+        _hkdf: &dyn crypto::Hkdf,
+        _context: &[u8],
+        _output_len: usize,
     ) -> KmResult<Vec<u8>> {
-        self.0.inner.derive_bytes_from_hbk(hkdf, context, output_len)
+        Err(rpc_err!(
+            Failed,
+            "HBK is not needed for KeyMint; See [b/450507881](https://b.corp.google.com/450507881) \
+             for more details."
+        ))
     }
 
     fn compute_hmac_sha256(
         &self,
         hmac: &dyn crypto::Hmac,
-        hkdf: &dyn crypto::Hkdf,
+        _hkdf: &dyn crypto::Hkdf,
         input: &[u8],
     ) -> KmResult<Vec<u8>> {
-        self.0.inner.compute_hmac_sha256(hmac, hkdf, input)
+        crypto::hmac_sha256(hmac, &self.0.hmac_key, input)
     }
 
     fn get_dice_info<'a>(&self, _test_mode: rpc::TestMode) -> KmResult<DiceInfo> {
@@ -105,21 +102,43 @@ impl RetrieveRpcArtifacts for SharedVmTrustyRpc {
 
     fn sign_data(
         &self,
-        ec: &dyn crypto::Ec,
-        data: &[u8],
-        rpc_v2: Option<RpcV2Req>,
+        _ec: &dyn crypto::Ec,
+        _data: &[u8],
+        _rpc_v2: Option<RpcV2Req>,
     ) -> KmResult<Vec<u8>> {
-        self.0.inner.sign_data(ec, data, rpc_v2)
+        // This is marked unimplemented because we override `sign_data_in_cose_sign1` below.
+        Err(rpc_err!(Failed, "unimplemented"))
     }
 
     fn sign_data_in_cose_sign1(
         &self,
-        ec: &dyn crypto::Ec,
+        _ec: &dyn crypto::Ec,
         signing_algorithm: &CsrSigningAlgorithm,
         payload: &[u8],
         aad: &[u8],
-        rpc_v2: Option<RpcV2Req>,
+        _rpc_v2: Option<RpcV2Req>,
     ) -> KmResult<Vec<u8>> {
-        self.0.inner.sign_data_in_cose_sign1(ec, signing_algorithm, payload, aad, rpc_v2)
+        match signing_algorithm {
+            CsrSigningAlgorithm::EdDSA => {}
+            _ => {
+                return Err(rpc_err!(
+                    Failed,
+                    "requested signing algorithm: {:?}, but only ED25519 is supported.",
+                    signing_algorithm
+                ));
+            }
+        }
+
+        let mut cose_sign1_buf = [0u8; HWBCC_MAX_RESP_PAYLOAD_LENGTH];
+        // Note: Test mode is ignored as this currently supports only IRPC V3.
+        let cose_sign1 = sign_data(
+            HwBccMode::Release,
+            SigningAlgorithm::ED25519,
+            payload,
+            aad,
+            &mut cose_sign1_buf,
+        )
+        .map_err(|e| rpc_err!(Failed, "failed to get signed data: {:?}", e))?;
+        Ok(cose_sign1.to_vec())
     }
 }
