@@ -18,7 +18,7 @@
 
 use super::common::{retry_definite, retry_indefinite, KmResult};
 use super::secret_file::{self, FactoryResetSecret, SecretFile, SecureDeletionSecret};
-use super::trusted_hal::new_early_persistent_fs_session;
+use super::trusted_hal::{new_early_persistent_fs_session, new_secure_storage};
 use core::cell::RefCell;
 use kmr_common::{
     crypto,
@@ -26,24 +26,18 @@ use kmr_common::{
     km_err,
 };
 use log::{debug, error, info};
-use secure_storage_aidl_wrapper::SecureStorage;
 
 /// An implementation of `SecureDeletionSecretManager` that persists secrets
 /// in a Trusted HAL-based secure storage system.
 ///
 /// This manager caches the factory reset secret (FRS) in memory after the first read
 /// to optimize performance.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct VmSecureDeletionSecretManager {
     factory_reset_secret: RefCell<Option<FactoryResetSecret>>,
-    storage: SecureStorage,
 }
 
 impl VmSecureDeletionSecretManager {
-    pub(super) fn new(storage: SecureStorage) -> Self {
-        Self { factory_reset_secret: RefCell::new(None), storage }
-    }
-
     /// Reads the FRS from `file`, or creates a new one and writes it to `file` if it doesn't exist.
     fn get_or_create_frs_in_session(
         rng: &mut dyn crypto::Rng,
@@ -87,7 +81,8 @@ impl SecureDeletionSecretManager for VmSecureDeletionSecretManager {
     ) -> KmResult<SecureDeletionData> {
         let frs = self.get_or_init_frs_cache(|| {
             info!("FRS not cached; creating transactionally.");
-            let session = new_early_persistent_fs_session(&self.storage)?;
+            let storage = new_secure_storage()?;
+            let session = new_early_persistent_fs_session(&storage)?;
             let file = SecretFile::open_write(&session)?;
             let frs = Self::get_or_create_frs_in_session(rng, &file)?;
             session.close().map_err(|e| {
@@ -103,7 +98,8 @@ impl SecureDeletionSecretManager for VmSecureDeletionSecretManager {
     fn get_factory_reset_secret(&self) -> KmResult<SecureDeletionData> {
         let frs = self.get_or_init_frs_cache(|| {
             info!("FRS not cached; reading from storage.");
-            let session = new_early_persistent_fs_session(&self.storage)?;
+            let storage = new_secure_storage()?;
+            let session = new_early_persistent_fs_session(&storage)?;
             let file = SecretFile::open_read(&session)?;
             file.read_factory_reset_secret()
         })?;
@@ -117,7 +113,8 @@ impl SecureDeletionSecretManager for VmSecureDeletionSecretManager {
         purpose: SlotPurpose,
     ) -> KmResult<(SecureDeletionSlot, SecureDeletionData)> {
         // This entire method is a single, efficient transaction.
-        let session = new_early_persistent_fs_session(&self.storage)?;
+        let storage = new_secure_storage()?;
+        let session = new_early_persistent_fs_session(&storage)?;
         let file = SecretFile::open_write(&session)?;
 
         // 1. Create a new secret and write it to an available slot.
@@ -152,7 +149,8 @@ impl SecureDeletionSecretManager for VmSecureDeletionSecretManager {
         retry_definite::<_, _, kmr_common::Error>(
             MAX_ATTEMPTS,
             || {
-                let session = new_early_persistent_fs_session(&self.storage)?;
+                let storage = new_secure_storage()?;
+                let session = new_early_persistent_fs_session(&storage)?;
                 let file = SecretFile::open_read(&session)?;
 
                 let frs = self.get_or_init_frs_cache(|| file.read_factory_reset_secret())?;
@@ -173,10 +171,11 @@ impl SecureDeletionSecretManager for VmSecureDeletionSecretManager {
         debug!("Deleting secret at {slot:?}");
         // NOTE: This retries indefinitely to match the behavior of the C++
         //       implementation and ensure eventual consistency.
-        retry_indefinite(|| secret_file::delete_secret(slot, &self.storage), "delete secret")
-            .inspect_err(|e| {
+        retry_indefinite(|| secret_file::delete_secret(slot), "delete secret").inspect_err(
+            |e| {
                 error!("Failed to delete secret at {slot:?} with indefinite retries: {e:?}");
-            })?;
+            },
+        )?;
         info!("Successfully deleted secret at {slot:?}");
         Ok(())
     }
@@ -186,7 +185,7 @@ impl SecureDeletionSecretManager for VmSecureDeletionSecretManager {
         self.factory_reset_secret.borrow_mut().take();
         // NOTE: This retries indefinitely to match the behavior of the C++
         //       implementation and ensure eventual consistency.
-        if let Err(e) = retry_indefinite(|| secret_file::delete_all(&self.storage), "delete all") {
+        if let Err(e) = retry_indefinite(secret_file::delete_all, "delete all") {
             error!("Failed to delete all secrets with indefinite retries: {e:?}");
         } else {
             info!("Successfully deleted all secrets.");
