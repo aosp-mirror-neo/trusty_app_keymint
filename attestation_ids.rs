@@ -24,6 +24,9 @@ use crate::keymaster_attributes;
 use alloc::vec::Vec;
 use kmr_common::wire::{self, legacy};
 
+use kmr_common::Error;
+use kmr_ta::device::RetrieveAttestationIds;
+
 /// A wrapper around `wire::AttestationIdInfo`.
 ///
 /// This wrapper exists to implement the `From` traits, acting as a
@@ -185,6 +188,31 @@ impl From<legacy::SetAttestationIdsKM3Request> for AttestationIdsWrapper {
         let mut wrapper: Self = req.base.clone().into();
         wrapper.wire_info.imei2 = req.second_imei.clone();
         wrapper
+    }
+}
+
+/// Decorator that modifies the product value in `AttestationIdInfo` by removing
+/// any characters after and including the first underscore ('_').
+/// For example, "raven_2" becomes "raven".
+///
+/// This allows the product to ignore variant suffixes in the product identifier
+/// for ID attestation, enabling all variants to use a common base identifier.
+/// Details for this change are captured in b/504348597.
+pub struct VariantAgnosticAttestIds<T>(pub T);
+
+impl<T: RetrieveAttestationIds> RetrieveAttestationIds for VariantAgnosticAttestIds<T> {
+    fn get(&self) -> Result<wire::AttestationIdInfo, Error> {
+        let mut ids = self.0.get()?;
+        if let Some(pos) = ids.product.iter().position(|&x| x == b'_') {
+            if pos > 0 {
+                ids.product.truncate(pos);
+            }
+        }
+        Ok(ids)
+    }
+
+    fn destroy_all(&mut self) -> Result<(), Error> {
+        self.0.destroy_all()
     }
 }
 
@@ -353,5 +381,66 @@ mod tests {
             model: b"km3_model".to_vec(),
         };
         assert_eq!(wire_info, expected_wire_info);
+    }
+
+    struct MockAttestationIds(wire::AttestationIdInfo);
+
+    impl RetrieveAttestationIds for MockAttestationIds {
+        fn get(&self) -> Result<wire::AttestationIdInfo, Error> {
+            Ok(self.0.clone())
+        }
+        fn destroy_all(&mut self) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    /// Tests that a typical product variant string (e.g., "raven_2") is correctly
+    /// truncated at the underscore, returning the base product name ("raven").
+    #[test]
+    fn test_decorator_truncates_underscore() {
+        let original_ids =
+            wire::AttestationIdInfo { product: b"raven_2".to_vec(), ..Default::default() };
+        let mock = MockAttestationIds(original_ids);
+        let decorator = VariantAgnosticAttestIds(mock);
+
+        let result = decorator.get().unwrap();
+        assert_eq!(result.product, b"raven".to_vec());
+    }
+
+    /// Tests that a base product string without any underscores (e.g., "raven")
+    /// passes through the decorator unmodified.
+    #[test]
+    fn test_decorator_no_underscore() {
+        let original_ids =
+            wire::AttestationIdInfo { product: b"raven".to_vec(), ..Default::default() };
+        let mock = MockAttestationIds(original_ids);
+        let decorator = VariantAgnosticAttestIds(mock);
+
+        let result = decorator.get().unwrap();
+        assert_eq!(result.product, b"raven".to_vec());
+    }
+
+    /// Tests that if a product string begins with an underscore, it is
+    /// intentionally NOT truncated, avoiding an empty product string.
+    #[test]
+    fn test_decorator_leading_underscore() {
+        let original_ids =
+            wire::AttestationIdInfo { product: b"_raven".to_vec(), ..Default::default() };
+        let mock = MockAttestationIds(original_ids);
+        let decorator = VariantAgnosticAttestIds(mock);
+
+        let result = decorator.get().unwrap();
+        assert_eq!(result.product, b"_raven".to_vec());
+    }
+
+    /// Tests that an empty product string is handled gracefully.
+    #[test]
+    fn test_decorator_empty_string() {
+        let original_ids = wire::AttestationIdInfo { product: b"".to_vec(), ..Default::default() };
+        let mock = MockAttestationIds(original_ids);
+        let decorator = VariantAgnosticAttestIds(mock);
+
+        let result = decorator.get().unwrap();
+        assert_eq!(result.product, b"".to_vec());
     }
 }

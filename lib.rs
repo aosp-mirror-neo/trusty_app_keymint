@@ -45,6 +45,8 @@ pub use rpc::{RequireUdsCertificates, TrustyRpc};
 pub use secure_deletion_secret_manager::{SharedSddManager, TrustySecureDeletionSecretManager};
 pub use secure_storage_manager::{AttestationIds, AttestationIdsNonEmpty, CertSignInfo};
 
+pub use attestation_ids::VariantAgnosticAttestIds;
+
 use storage::Port;
 const SS_PORT: Port =
     if cfg!(feature = "ss_use_tdp") { Port::TamperDetectPersist } else { Port::TamperProof };

@@ -86,7 +86,11 @@ fn main() {
             not(feature = "vm_provisioning_via_hal"),
             not(feature = "attestation_ids_late_provisioning")
         ))]
-        attest_ids: Some(Box::new(keymint::AttestationIds)),
+        attest_ids: if cfg!(feature = "product_variant_agnostic_attestation") {
+            Some(Box::new(keymint::VariantAgnosticAttestIds(keymint::AttestationIds)))
+        } else {
+            Some(Box::new(keymint::AttestationIds))
+        },
         #[cfg(all(
             not(feature = "vm_provisioning_via_hal"),
             feature = "attestation_ids_late_provisioning"
