@@ -19,6 +19,7 @@
 use core::debug_assert;
 use core::fmt::{Debug, Display};
 use kmr_common::{km_err, Error, ErrorKind};
+use kmr_wire::keymint::ErrorCode;
 use log::{error, warn};
 use kmr_wire::rpc::ErrorCode as RpcErrorCode;
 use android_hardware_security_rkp::aidl::android::hardware::security::keymint::IRemotelyProvisionedComponent::{
@@ -106,6 +107,9 @@ pub(super) fn km_error_to_binder_status(e: Error, context: &str) -> Status {
     error!("failed in {}: {:?}", context, e);
 
     let error_code = match e.kind() {
+        ErrorKind::Hal(code, _) => *code as i32,
+        ErrorKind::Alloc(_) => ErrorCode::MemoryAllocationFailed as i32,
+        ErrorKind::Cbor(_) | ErrorKind::Der(_) => ErrorCode::InvalidArgument as i32,
         ErrorKind::Rpc(RpcErrorCode::InvalidMac, _) => STATUS_INVALID_MAC,
         ErrorKind::Rpc(RpcErrorCode::Removed, _) => STATUS_REMOVED,
         _ => STATUS_FAILED,

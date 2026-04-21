@@ -26,23 +26,14 @@ use android_hardware_security_keymint::aidl::android::hardware::security::keymin
     KeyParameter::KeyParameter, KeyPurpose::KeyPurpose,
 };
 use android_hardware_security_secureclock::aidl::android::hardware::security::secureclock::TimeStampToken::TimeStampToken;
-use android_hardware_security_keymint::binder::{self, ExceptionCode, Status};
-use core::cell::RefCell;
+use android_hardware_security_keymint::binder::{self, Status};
+use core::cell::{RefCell, RefMut};
 use fragile::Fragile;
 use kmr_hal_conversions::{failed_conversion, Innto, TryInnto};
 use kmr_ta::KeyMintTa;
-use kmr_wire::{
-    AsCborValue,
-    keymint::{ErrorCode, KeyParam},
-    types::{
-        AddRngEntropyRequest, BeginRequest, ConvertStorageKeyToEphemeralRequest, DeleteAllKeysRequest,
-        DeleteKeyRequest, EarlyBootEndedRequest, GenerateKeyRequest, GetHardwareInfoRequest,
-        GetKeyCharacteristicsRequest, GetRootOfTrustChallengeRequest, GetRootOfTrustRequest,
-        ImportKeyRequest, ImportWrappedKeyRequest, PerformOpReq, PerformOpResponse, PerformOpRsp,
-        SendRootOfTrustRequest, SetAdditionalAttestationInfoRequest, UpgradeKeyRequest,
-    },
-};
+use kmr_wire::keymint::{ErrorCode, KeyParam};
 use super::operation::VmKeyMintOperation;
+use super::common::km_error_to_binder_status;
 
 fn aidl_to_wire_key_params(params: &[KeyParameter]) -> binder::Result<Vec<KeyParam>> {
     params
@@ -68,58 +59,30 @@ impl VmKeyMintDevice {
         BnKeyMintDevice::new_binder(service, binder::BinderFeatures::default())
     }
 
-    // TODO(b/500646209): Remove serialization code and use the `kmr_ta` methods directly
-    // once it is made public
-    fn execute_req(&self, req: PerformOpReq) -> binder::Result<PerformOpResponse> {
-        let mut ta = self
-            .km_ta
-            .get()
-            .try_borrow_mut()
-            .expect("KeyMintTa TA is already borrowed; re-entrant call detected!");
-
-        let req_data = req
-            .into_vec()
-            .map_err(|_| Status::new_exception(ExceptionCode::BAD_PARCELABLE, None))?;
-
-        let rsp_data = ta.process(&req_data);
-        PerformOpResponse::from_slice(&rsp_data)
-            .map_err(|_| Status::new_exception(ExceptionCode::BAD_PARCELABLE, None))
+    fn try_borrow_ta(&self) -> binder::Result<RefMut<'_, KeyMintTa>> {
+        self.km_ta.get().try_borrow_mut().map_err(|_| {
+            Status::new_exception_str(
+                binder::ExceptionCode::TRANSACTION_FAILED,
+                Some("KeyMintTa TA is already borrowed; re-entrant call detected!"),
+            )
+        })
     }
 }
 
 impl IKeyMintDevice for VmKeyMintDevice {
     fn getHardwareInfo(&self) -> binder::Result<KeyMintHardwareInfo> {
-        let req = PerformOpReq::DeviceGetHardwareInfo(GetHardwareInfoRequest {});
-        let response = self.execute_req(req)?;
+        let ta = self.try_borrow_ta()?;
 
-        match response.rsp {
-            Some(PerformOpRsp::DeviceGetHardwareInfo(result)) => Ok(result.ret.innto()),
-            None => Err(Status::new_service_specific_error_str(
-                response.error_code,
-                Some("getHardwareInfo failed in VmKeyMintDevice"),
-            )),
-            _ => Err(Status::new_exception_str(
-                ExceptionCode::ILLEGAL_STATE,
-                Some("unexpected response from Keymint TA for getHardwareInfo"),
-            )),
-        }
+        ta.get_hardware_info()
+            .map(|hw_info| hw_info.innto())
+            .map_err(|e| km_error_to_binder_status(e, "VmKeyMintDevice::getHardwareInfo"))
     }
 
     fn addRngEntropy(&self, data: &[u8]) -> binder::Result<()> {
-        let req = PerformOpReq::DeviceAddRngEntropy(AddRngEntropyRequest { data: data.to_vec() });
-        let response = self.execute_req(req)?;
+        let mut ta = self.try_borrow_ta()?;
 
-        match response.rsp {
-            Some(PerformOpRsp::DeviceAddRngEntropy(_)) => Ok(()),
-            None => Err(Status::new_service_specific_error_str(
-                response.error_code,
-                Some("addRngEntropy failed in VmKeyMintDevice"),
-            )),
-            _ => Err(Status::new_exception_str(
-                ExceptionCode::ILLEGAL_STATE,
-                Some("unexpected response from Keymint TA for addRngEntropy"),
-            )),
-        }
+        ta.add_rng_entropy(data)
+            .map_err(|e| km_error_to_binder_status(e, "VmKeyMintDevice::addRngEntropy"))
     }
 
     fn generateKey(
@@ -135,24 +98,11 @@ impl IKeyMintDevice for VmKeyMintDevice {
             .transpose()
             .map_err(failed_conversion)?;
 
-        let req = PerformOpReq::DeviceGenerateKey(GenerateKeyRequest {
-            key_params: wire_key_params,
-            attestation_key: wire_attestation_key,
-        });
+        let mut ta = self.try_borrow_ta()?;
 
-        let response = self.execute_req(req)?;
-
-        match response.rsp {
-            Some(PerformOpRsp::DeviceGenerateKey(result)) => Ok(result.ret.innto()),
-            None => Err(Status::new_service_specific_error_str(
-                response.error_code,
-                Some("generateKey failed in VmKeyMintDevice"),
-            )),
-            _ => Err(Status::new_exception_str(
-                ExceptionCode::ILLEGAL_STATE,
-                Some("unexpected response from Keymint TA for generateKey"),
-            )),
-        }
+        ta.generate_key(&wire_key_params, wire_attestation_key)
+            .map(|res| res.innto())
+            .map_err(|e| km_error_to_binder_status(e, "VmKeyMintDevice::generateKey"))
     }
 
     fn importKey(
@@ -172,26 +122,17 @@ impl IKeyMintDevice for VmKeyMintDevice {
             .transpose()
             .map_err(failed_conversion)?;
 
-        let req = PerformOpReq::DeviceImportKey(ImportKeyRequest {
-            key_params: wire_key_params,
-            key_format: wire_key_format,
-            key_data: key_data.to_vec(),
-            attestation_key: wire_attestation_key,
-        });
+        let mut ta = self.try_borrow_ta()?;
 
-        let response = self.execute_req(req)?;
-
-        match response.rsp {
-            Some(PerformOpRsp::DeviceImportKey(result)) => Ok(result.ret.innto()),
-            None => Err(Status::new_service_specific_error_str(
-                response.error_code,
-                Some("importKey failed in VmKeyMintDevice"),
-            )),
-            _ => Err(Status::new_exception_str(
-                ExceptionCode::ILLEGAL_STATE,
-                Some("unexpected response from Keymint TA for importKey"),
-            )),
-        }
+        ta.import_key(
+            &wire_key_params,
+            wire_key_format,
+            key_data,
+            wire_attestation_key,
+            kmr_ta::keys::KeyImport::NonWrapped,
+        )
+        .map(|res| res.innto())
+        .map_err(|e| km_error_to_binder_status(e, "VmKeyMintDevice::importKey"))
     }
 
     fn importWrappedKey(
@@ -205,28 +146,18 @@ impl IKeyMintDevice for VmKeyMintDevice {
     ) -> binder::Result<KeyCreationResult> {
         let wire_unwrapping_params = aidl_to_wire_key_params(unwrapping_params)?;
 
-        let req = PerformOpReq::DeviceImportWrappedKey(ImportWrappedKeyRequest {
-            wrapped_key_data: wrapped_key_data.to_vec(),
-            wrapping_key_blob: wrapping_key_blob.to_vec(),
-            masking_key: masking_key.to_vec(),
-            unwrapping_params: wire_unwrapping_params,
+        let mut ta = self.try_borrow_ta()?;
+
+        ta.import_wrapped_key(
+            wrapped_key_data,
+            wrapping_key_blob,
+            masking_key,
+            &wire_unwrapping_params,
             password_sid,
             biometric_sid,
-        });
-
-        let response = self.execute_req(req)?;
-
-        match response.rsp {
-            Some(PerformOpRsp::DeviceImportWrappedKey(result)) => Ok(result.ret.innto()),
-            None => Err(Status::new_service_specific_error_str(
-                response.error_code,
-                Some("importWrappedKey failed in VmKeyMintDevice"),
-            )),
-            _ => Err(Status::new_exception_str(
-                ExceptionCode::ILLEGAL_STATE,
-                Some("unexpected response from Keymint TA for importWrappedKey"),
-            )),
-        }
+        )
+        .map(|res| res.innto())
+        .map_err(|e| km_error_to_binder_status(e, "VmKeyMintDevice::importWrappedKey"))
     }
 
     fn upgradeKey(
@@ -236,58 +167,24 @@ impl IKeyMintDevice for VmKeyMintDevice {
     ) -> binder::Result<Vec<u8>> {
         let wire_upgrade_params = aidl_to_wire_key_params(upgrade_params)?;
 
-        let req = PerformOpReq::DeviceUpgradeKey(UpgradeKeyRequest {
-            key_blob_to_upgrade: key_blob_to_upgrade.to_vec(),
-            upgrade_params: wire_upgrade_params,
-        });
+        let mut ta = self.try_borrow_ta()?;
 
-        let response = self.execute_req(req)?;
-
-        match response.rsp {
-            Some(PerformOpRsp::DeviceUpgradeKey(result)) => Ok(result.ret),
-            None => Err(Status::new_service_specific_error_str(
-                response.error_code,
-                Some("upgradeKey failed in VmKeyMintDevice"),
-            )),
-            _ => Err(Status::new_exception_str(
-                ExceptionCode::ILLEGAL_STATE,
-                Some("unexpected response from Keymint TA for upgradeKey"),
-            )),
-        }
+        ta.upgrade_key(key_blob_to_upgrade, wire_upgrade_params)
+            .map_err(|e| km_error_to_binder_status(e, "VmKeyMintDevice::upgradeKey"))
     }
 
     fn deleteKey(&self, key_blob: &[u8]) -> binder::Result<()> {
-        let req = PerformOpReq::DeviceDeleteKey(DeleteKeyRequest { key_blob: key_blob.to_vec() });
-        let response = self.execute_req(req)?;
+        let mut ta = self.try_borrow_ta()?;
 
-        match response.rsp {
-            Some(PerformOpRsp::DeviceDeleteKey(_)) => Ok(()),
-            None => Err(Status::new_service_specific_error_str(
-                response.error_code,
-                Some("deleteKey failed in VmKeyMintDevice"),
-            )),
-            _ => Err(Status::new_exception_str(
-                ExceptionCode::ILLEGAL_STATE,
-                Some("unexpected response from Keymint TA for deleteKey"),
-            )),
-        }
+        ta.delete_key(key_blob)
+            .map_err(|e| km_error_to_binder_status(e, "VmKeyMintDevice::deleteKey"))
     }
 
     fn deleteAllKeys(&self) -> binder::Result<()> {
-        let req = PerformOpReq::DeviceDeleteAllKeys(DeleteAllKeysRequest {});
-        let response = self.execute_req(req)?;
+        let mut ta = self.try_borrow_ta()?;
 
-        match response.rsp {
-            Some(PerformOpRsp::DeviceDeleteAllKeys(_)) => Ok(()),
-            None => Err(Status::new_service_specific_error_str(
-                response.error_code,
-                Some("deleteAllKeys failed in VmKeyMintDevice"),
-            )),
-            _ => Err(Status::new_exception_str(
-                ExceptionCode::ILLEGAL_STATE,
-                Some("unexpected response from Keymint TA for deleteAllKeys"),
-            )),
-        }
+        ta.delete_all_keys()
+            .map_err(|e| km_error_to_binder_status(e, "VmKeyMintDevice::deleteAllKeys"))
     }
 
     fn destroyAttestationIds(&self) -> binder::Result<()> {
@@ -311,35 +208,15 @@ impl IKeyMintDevice for VmKeyMintDevice {
         let wire_auth_token =
             auth_token.cloned().map(|at| at.try_innto()).transpose().map_err(failed_conversion)?;
 
-        let req = PerformOpReq::DeviceBegin(BeginRequest {
-            purpose: wire_purpose,
-            key_blob: key_blob.to_vec(),
-            params: wire_params,
-            auth_token: wire_auth_token,
-        });
+        let mut ta = self.try_borrow_ta()?;
 
-        let response = self.execute_req(req)?;
-
-        match response.rsp {
-            Some(PerformOpRsp::DeviceBegin(result)) => {
-                let operation_binder =
-                    VmKeyMintOperation::new_binder(self.km_ta.clone(), result.ret.op_handle);
-
-                Ok(BeginResult {
-                    challenge: result.ret.challenge,
-                    params: result.ret.params.innto(),
-                    operation: Some(operation_binder),
-                })
-            }
-            None => Err(Status::new_service_specific_error_str(
-                response.error_code,
-                Some("begin failed in VmKeyMintDevice"),
-            )),
-            _ => Err(Status::new_exception_str(
-                ExceptionCode::ILLEGAL_STATE,
-                Some("unexpected response from Keymint TA for begin"),
-            )),
-        }
+        ta.begin_operation(wire_purpose, key_blob, wire_params, wire_auth_token)
+            .map(|res| BeginResult {
+                challenge: res.challenge,
+                params: res.params.innto(),
+                operation: Some(VmKeyMintOperation::new_binder(self.km_ta.clone(), res.op_handle)),
+            })
+            .map_err(|e| km_error_to_binder_status(e, "VmKeyMintDevice::begin"))
     }
 
     fn deviceLocked(
@@ -354,40 +231,18 @@ impl IKeyMintDevice for VmKeyMintDevice {
     }
 
     fn earlyBootEnded(&self) -> binder::Result<()> {
-        let req = PerformOpReq::DeviceEarlyBootEnded(EarlyBootEndedRequest {});
-        let response = self.execute_req(req)?;
+        let mut ta = self.try_borrow_ta()?;
 
-        match response.rsp {
-            Some(PerformOpRsp::DeviceEarlyBootEnded(_)) => Ok(()),
-            None => Err(Status::new_service_specific_error_str(
-                response.error_code,
-                Some("earlyBootEnded failed in VmKeyMintDevice"),
-            )),
-            _ => Err(Status::new_exception_str(
-                ExceptionCode::ILLEGAL_STATE,
-                Some("unexpected response from Keymint TA for earlyBootEnded"),
-            )),
-        }
+        ta.early_boot_ended()
+            .map_err(|e| km_error_to_binder_status(e, "VmKeyMintDevice::earlyBootEnded"))
     }
 
     fn convertStorageKeyToEphemeral(&self, storage_key_blob: &[u8]) -> binder::Result<Vec<u8>> {
-        let req =
-            PerformOpReq::DeviceConvertStorageKeyToEphemeral(ConvertStorageKeyToEphemeralRequest {
-                storage_key_blob: storage_key_blob.to_vec(),
-            });
-        let response = self.execute_req(req)?;
+        let ta = self.try_borrow_ta()?;
 
-        match response.rsp {
-            Some(PerformOpRsp::DeviceConvertStorageKeyToEphemeral(result)) => Ok(result.ret),
-            None => Err(Status::new_service_specific_error_str(
-                response.error_code,
-                Some("convertStorageKeyToEphemeral failed in VmKeyMintDevice"),
-            )),
-            _ => Err(Status::new_exception_str(
-                ExceptionCode::ILLEGAL_STATE,
-                Some("unexpected response from Keymint TA for convertStorageKeyToEphemeral"),
-            )),
-        }
+        ta.convert_storage_key_to_ephemeral(storage_key_blob).map_err(|e| {
+            km_error_to_binder_status(e, "VmKeyMintDevice::convertStorageKeyToEphemeral")
+        })
     }
 
     fn getKeyCharacteristics(
@@ -396,98 +251,41 @@ impl IKeyMintDevice for VmKeyMintDevice {
         app_id: &[u8],
         app_data: &[u8],
     ) -> binder::Result<Vec<KeyCharacteristics>> {
-        let req = PerformOpReq::DeviceGetKeyCharacteristics(GetKeyCharacteristicsRequest {
-            key_blob: key_blob.to_vec(),
-            app_id: app_id.to_vec(),
-            app_data: app_data.to_vec(),
-        });
+        let ta = self.try_borrow_ta()?;
 
-        let response = self.execute_req(req)?;
-
-        match response.rsp {
-            Some(PerformOpRsp::DeviceGetKeyCharacteristics(result)) => Ok(result.ret.innto()),
-            None => Err(Status::new_service_specific_error_str(
-                response.error_code,
-                Some("getKeyCharacteristics failed in VmKeyMintDevice"),
-            )),
-            _ => Err(Status::new_exception_str(
-                ExceptionCode::ILLEGAL_STATE,
-                Some("unexpected response from Keymint TA for getKeyCharacteristics"),
-            )),
-        }
+        ta.get_key_characteristics(key_blob, app_id.to_vec(), app_data.to_vec())
+            .map(|res| res.innto())
+            .map_err(|e| km_error_to_binder_status(e, "VmKeyMintDevice::getKeyCharacteristics"))
     }
 
     fn getRootOfTrustChallenge(&self) -> binder::Result<[u8; 16]> {
-        let req = PerformOpReq::GetRootOfTrustChallenge(GetRootOfTrustChallengeRequest {});
-        let response = self.execute_req(req)?;
+        let mut ta = self.try_borrow_ta()?;
 
-        match response.rsp {
-            Some(PerformOpRsp::GetRootOfTrustChallenge(result)) => Ok(result.ret),
-            None => Err(Status::new_service_specific_error_str(
-                response.error_code,
-                Some("getRootOfTrustChallenge failed in VmKeyMintDevice"),
-            )),
-            _ => Err(Status::new_exception_str(
-                ExceptionCode::ILLEGAL_STATE,
-                Some("unexpected response from Keymint TA for getRootOfTrustChallenge"),
-            )),
-        }
+        ta.get_root_of_trust_challenge()
+            .map_err(|e| km_error_to_binder_status(e, "VmKeyMintDevice::getRootOfTrustChallenge"))
     }
 
     fn getRootOfTrust(&self, challenge: &[u8; 16]) -> binder::Result<Vec<u8>> {
-        let req = PerformOpReq::GetRootOfTrust(GetRootOfTrustRequest { challenge: *challenge });
-        let response = self.execute_req(req)?;
+        let mut ta = self.try_borrow_ta()?;
 
-        match response.rsp {
-            Some(PerformOpRsp::GetRootOfTrust(result)) => Ok(result.ret),
-            None => Err(Status::new_service_specific_error_str(
-                response.error_code,
-                Some("getRootOfTrust failed in VmKeyMintDevice"),
-            )),
-            _ => Err(Status::new_exception_str(
-                ExceptionCode::ILLEGAL_STATE,
-                Some("unexpected response from Keymint TA for getRootOfTrust"),
-            )),
-        }
+        ta.get_root_of_trust(challenge)
+            .map_err(|e| km_error_to_binder_status(e, "VmKeyMintDevice::getRootOfTrust"))
     }
 
     fn sendRootOfTrust(&self, root_of_trust: &[u8]) -> binder::Result<()> {
-        let req = PerformOpReq::SendRootOfTrust(SendRootOfTrustRequest {
-            root_of_trust: root_of_trust.to_vec(),
-        });
-        let response = self.execute_req(req)?;
+        let mut ta = self.try_borrow_ta()?;
 
-        match response.rsp {
-            Some(PerformOpRsp::SendRootOfTrust(_)) => Ok(()),
-            None => Err(Status::new_service_specific_error_str(
-                response.error_code,
-                Some("sendRootOfTrust failed in VmKeyMintDevice"),
-            )),
-            _ => Err(Status::new_exception_str(
-                ExceptionCode::ILLEGAL_STATE,
-                Some("unexpected response from Keymint TA for sendRootOfTrust"),
-            )),
-        }
+        ta.send_root_of_trust(root_of_trust)
+            .map_err(|e| km_error_to_binder_status(e, "VmKeyMintDevice::sendRootOfTrust"))
     }
 
     fn setAdditionalAttestationInfo(&self, info: &[KeyParameter]) -> binder::Result<()> {
         let wire_info = aidl_to_wire_key_params(info)?;
 
-        let req = PerformOpReq::SetAdditionalAttestationInfo(SetAdditionalAttestationInfoRequest {
-            info: wire_info,
-        });
-        let response = self.execute_req(req)?;
+        let mut ta = self.try_borrow_ta()?;
 
-        match response.rsp {
-            Some(PerformOpRsp::SetAdditionalAttestationInfo(_)) => Ok(()),
-            None => Err(Status::new_service_specific_error_str(
-                response.error_code,
-                Some("setAdditionalAttestationInfo failed in VmKeyMintDevice"),
-            )),
-            _ => Err(Status::new_exception_str(
-                ExceptionCode::ILLEGAL_STATE,
-                Some("unexpected response from Keymint TA for setAdditionalAttestationInfo"),
-            )),
-        }
+        ta.set_additional_attestation_info(wire_info).map_err(|e| {
+            km_error_to_binder_status(e, "VmKeyMintDevice::setAdditionalAttestationInfo")
+        })
     }
 }
