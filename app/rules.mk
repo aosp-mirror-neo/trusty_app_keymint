@@ -70,6 +70,11 @@ MODULE_LIBRARY_DEPS += \
 	trusty/user/desktop/lib/keymint_ta
 endif
 
+ifeq (true,$(call TOBOOL,$(KEYMINT_PRODUCT_VARIANT_AGNOSTIC_ID_ATTESTATION)))
+MODULE_RUSTFLAGS += \
+	--cfg 'feature="product_variant_agnostic_attestation"'
+endif
+
 MODULE_RUST_USE_CLIPPY := true
 
 include make/trusted_app.mk

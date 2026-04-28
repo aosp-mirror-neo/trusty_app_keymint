@@ -56,11 +56,6 @@ MODULE_RUSTFLAGS += \
 	--cfg 'feature="vm_provisioning_via_hal"'
 endif
 
-ifeq (true,$(call TOBOOL,$(KEYMINT_PRODUCT_VARIANT_AGNOSTIC_ID_ATTESTATION)))
-MODULE_RUSTFLAGS += \
-	--cfg 'feature="product_variant_agnostic_attestation"'
-endif
-
 MODULE_RUST_TESTS := true
 
 # The port tests are built and installed regardless of whether the KeyMint Rust TA
