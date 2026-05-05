@@ -20,6 +20,7 @@ MODULE := $(LOCAL_DIR)
 MODULE_SRCS += \
 	$(LOCAL_DIR)/lib.rs \
 
+MODULE_RUST_EDITION := 2021
 MODULE_CRATE_NAME := keymint_access_policy
 
 MODULE_LIBRARY_DEPS += \

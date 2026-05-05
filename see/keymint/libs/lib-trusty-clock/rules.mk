@@ -19,6 +19,7 @@ MODULE := $(LOCAL_DIR)
 
 MANIFEST := $(LOCAL_DIR)/manifest.json
 
+MODULE_RUST_EDITION := 2021
 MODULE_CRATE_NAME := trusty_clock
 
 MODULE_RUST_TESTS := true
