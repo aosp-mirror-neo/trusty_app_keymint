@@ -18,8 +18,13 @@
 
 use core::debug_assert;
 use core::fmt::{Debug, Display};
-use kmr_common::{km_err, Error};
-use log::warn;
+use kmr_common::{km_err, Error, ErrorKind};
+use log::{error, warn};
+use kmr_wire::rpc::ErrorCode as RpcErrorCode;
+use android_hardware_security_rkp::aidl::android::hardware::security::keymint::IRemotelyProvisionedComponent::{
+    STATUS_FAILED, STATUS_INVALID_MAC, STATUS_REMOVED,
+};
+use android_hardware_security_rkp::binder::Status;
 
 /// A convenient type alias for `Result<T, kmr_common::Error>`.
 pub type KmResult<T> = Result<T, Error>;
@@ -95,4 +100,16 @@ where
             Err(e) => warn!("Attempt to '{context}' failed: {e:?}. Retrying indefinitely..."),
         }
     }
+}
+
+pub(super) fn km_error_to_binder_status(e: Error, context: &str) -> Status {
+    error!("failed in {}: {:?}", context, e);
+
+    let error_code = match e.kind() {
+        ErrorKind::Rpc(RpcErrorCode::InvalidMac, _) => STATUS_INVALID_MAC,
+        ErrorKind::Rpc(RpcErrorCode::Removed, _) => STATUS_REMOVED,
+        _ => STATUS_FAILED,
+    };
+
+    Status::new_service_specific_error_str(error_code, Some(context))
 }
