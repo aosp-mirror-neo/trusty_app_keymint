@@ -16,9 +16,7 @@
 
 //! Main entrypoint for KeyMint/Rust trusted application (TA) on Trusty.
 
-use keymint::{
-    CertSignInfo, SharedSddManager, TrustyKeys, TrustyMonotonicClock, TrustyRng, TrustyRpc,
-};
+use keymint::{SharedSddManager, TrustyKeys, TrustyMonotonicClock, TrustyRng, TrustyRpc};
 
 #[cfg(feature = "with_hwwsk_support")]
 use keymint::{TrustyAes, TrustyStorageKeyWrapper};
@@ -79,7 +77,7 @@ fn main() {
     };
     let dev = kmr_ta::device::Implementation {
         keys: Box::new(TrustyKeys),
-        sign_info: Some(Box::new(CertSignInfo)),
+        sign_info: None,
         #[cfg(feature = "vm_provisioning_via_hal")]
         attest_ids: None,
         #[cfg(all(

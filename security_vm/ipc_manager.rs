@@ -28,8 +28,7 @@ use super::secure_deletion_secret_manager::VmSecureDeletionSecretManager;
 use super::secureclock::VmSecureClock;
 use super::trusted_hal;
 use crate::{
-    CertSignInfo, SharedSddManager, TrustyKeys, TrustyLegacyKeyBlobHandler, TrustyMonotonicClock,
-    TrustyRng,
+    SharedSddManager, TrustyKeys, TrustyLegacyKeyBlobHandler, TrustyMonotonicClock, TrustyRng,
 };
 use alloc::boxed::Box;
 use alloc::rc::Rc;
@@ -152,7 +151,7 @@ fn device_impl(rpc: Arc<VmTrustyRpc>, hw_crypto_key: HwCryptoKey) -> device::Imp
 
     device::Implementation {
         keys: Box::new(VmRetrieveKeyMaterial::new(hw_crypto_key)),
-        sign_info: Some(Box::new(CertSignInfo)),
+        sign_info: None,
         #[cfg(feature = "vm_provisioning_via_hal")]
         attest_ids: None,
         #[cfg(not(feature = "vm_provisioning_via_hal"))]
