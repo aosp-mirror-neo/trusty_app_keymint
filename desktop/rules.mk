@@ -1,4 +1,4 @@
-# Copyright (C) 2022 The Android Open Source Project
+# Copyright (C) 2026 The Android Open Source Project
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -40,6 +40,7 @@ MODULE_LIBRARY_DEPS += \
 	trusty/user/base/lib/tipc/rust \
 	trusty/user/base/lib/trusty-log \
 	trusty/user/base/lib/trusty-std \
+	trusty/user/desktop/lib/keymint_ta \
 
 TRUSTY_KM_WITH_HWWSK_SUPPORT ?= true
 ifeq (true,$(call TOBOOL,$(TRUSTY_KM_WITH_HWWSK_SUPPORT)))
@@ -55,20 +56,6 @@ endif
 ifeq (true,$(call TOBOOL,$(KEYMINT_LATE_PROVISIONING)))
 MODULE_RUSTFLAGS += \
 	--cfg 'feature="attestation_ids_late_provisioning"'
-endif
-
-ifeq (true,$(call TOBOOL,$(KEYMINT_WITH_TRUSTED_HAL)))
-MODULE_RUSTFLAGS += \
-	--cfg 'feature="security_vm_km_w_trusted_hal"' \
-
-endif
-
-ifeq (true,$(call TOBOOL,$(KEYMINT_DESKTOP_TRUSTY)))
-MODULE_RUSTFLAGS += \
-	--cfg 'feature="desktop_trusty"'
-
-MODULE_LIBRARY_DEPS += \
-	trusty/user/desktop/lib/keymint_ta
 endif
 
 ifeq (true,$(call TOBOOL,$(KEYMINT_PRODUCT_VARIANT_AGNOSTIC_ID_ATTESTATION)))

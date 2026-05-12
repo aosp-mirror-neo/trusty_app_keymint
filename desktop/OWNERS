@@ -1,0 +1,4 @@
+# Bug component: 1593252
+
+include trusty/user/desktop:main:/SECURITY_OWNERS
+include /OWNERS

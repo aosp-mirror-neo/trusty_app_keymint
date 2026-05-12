@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2022 The Android Open Source Project
+ * Copyright (C) 2026 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-//! Main entrypoint for KeyMint/Rust trusted application (TA) on Trusty.
+//! Main entrypoint for the desktop KeyMint/Rust trusted application (TA) on Trusty.
 
 use keymint::{
     CertSignInfo, SharedSddManager, TrustyKeys, TrustyMonotonicClock, TrustyRng, TrustyRpc,
@@ -104,9 +104,6 @@ fn main() {
         sk_wrapper: None,
         tup: Box::new(kmr_ta::device::TrustedPresenceUnsupported),
         legacy_key: Some(Box::new(legacy_key)),
-        #[cfg(not(feature = "desktop_trusty"))]
-        rpc: Box::new(TrustyRpc::new(&mut TrustyRng::default())),
-        #[cfg(feature = "desktop_trusty")]
         rpc: Box::new(TrustyRpc::new_with_signer_name(
             &mut TrustyRng::default(),
             desktop_keymint::uds_signer_name(),
