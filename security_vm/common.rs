@@ -16,16 +16,12 @@
 
 //! Provides common utility functions for error handling and type conversion.
 
+use android_hardware_security_keymint::binder::Status;
 use core::debug_assert;
 use core::fmt::{Debug, Display};
 use kmr_common::{km_err, Error, ErrorKind};
 use kmr_wire::keymint::ErrorCode;
 use log::{error, warn};
-use kmr_wire::rpc::ErrorCode as RpcErrorCode;
-use android_hardware_security_rkp::aidl::android::hardware::security::keymint::IRemotelyProvisionedComponent::{
-    STATUS_FAILED, STATUS_INVALID_MAC, STATUS_REMOVED,
-};
-use android_hardware_security_rkp::binder::Status;
 
 /// A convenient type alias for `Result<T, kmr_common::Error>`.
 pub type KmResult<T> = Result<T, Error>;
@@ -110,9 +106,7 @@ pub(super) fn km_error_to_binder_status(e: Error, context: &str) -> Status {
         ErrorKind::Hal(code, _) => *code as i32,
         ErrorKind::Alloc(_) => ErrorCode::MemoryAllocationFailed as i32,
         ErrorKind::Cbor(_) | ErrorKind::Der(_) => ErrorCode::InvalidArgument as i32,
-        ErrorKind::Rpc(RpcErrorCode::InvalidMac, _) => STATUS_INVALID_MAC,
-        ErrorKind::Rpc(RpcErrorCode::Removed, _) => STATUS_REMOVED,
-        _ => STATUS_FAILED,
+        _ => ErrorCode::UnknownError as i32,
     };
 
     Status::new_service_specific_error_str(error_code, Some(context))

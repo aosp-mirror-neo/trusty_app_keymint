@@ -16,12 +16,12 @@
 
 //! Provides the `IRemotelyProvisionedComponent` binder implementation for the KeyMint TA.
 
-use super::common::km_error_to_binder_status;
 use alloc::{rc::Rc, vec::Vec};
 use android_hardware_security_rkp::aidl::android::hardware::security::keymint::{
     DeviceInfo::DeviceInfo,
     IRemotelyProvisionedComponent::{
-        BnRemotelyProvisionedComponent, IRemotelyProvisionedComponent, STATUS_REMOVED,
+        BnRemotelyProvisionedComponent, IRemotelyProvisionedComponent, STATUS_FAILED,
+        STATUS_INVALID_MAC, STATUS_REMOVED,
     },
     MacedPublicKey::MacedPublicKey,
     ProtectedData::ProtectedData,
@@ -30,8 +30,10 @@ use android_hardware_security_rkp::aidl::android::hardware::security::keymint::{
 use android_hardware_security_rkp::binder::{self, Status};
 use core::cell::{RefCell, RefMut};
 use fragile::Fragile;
+use kmr_common::{Error, ErrorKind};
 use kmr_ta::KeyMintTa;
-use kmr_wire::rpc as kmr_rpc;
+use kmr_wire::{rpc as kmr_rpc, rpc::ErrorCode as RpcErrorCode};
+use log::error;
 
 /// Implementation of the `IRemotelyProvisionedComponent` binder for KeyMint.
 pub(super) struct VmRemotelyProvisionedComponent {
@@ -58,11 +60,22 @@ impl VmRemotelyProvisionedComponent {
     }
 }
 
+fn km_error_to_rpc_binder_status(e: Error, context: &str) -> Status {
+    error!("failed in {}: {:?}", context, e);
+    let service_specific_code = match e.kind() {
+        ErrorKind::Rpc(RpcErrorCode::InvalidMac, _) => STATUS_INVALID_MAC,
+        ErrorKind::Rpc(RpcErrorCode::Removed, _) => STATUS_REMOVED,
+        _ => STATUS_FAILED,
+    };
+
+    Status::new_service_specific_error_str(service_specific_code, Some(context))
+}
+
 impl IRemotelyProvisionedComponent for VmRemotelyProvisionedComponent {
     fn getHardwareInfo(&self) -> binder::Result<RpcHardwareInfo> {
         let ta = self.try_borrow_ta()?;
         let hw_info = ta.get_rpc_hardware_info().map_err(|e| {
-            km_error_to_binder_status(e, "VmRemotelyProvisionedComponent::getHardwareInfo")
+            km_error_to_rpc_binder_status(e, "VmRemotelyProvisionedComponent::getHardwareInfo")
         })?;
 
         Ok(RpcHardwareInfo {
@@ -83,7 +96,7 @@ impl IRemotelyProvisionedComponent for VmRemotelyProvisionedComponent {
         let rpc_test_mode = kmr_rpc::TestMode(test_mode);
         let (kmr_maced_pk, private_key_blob) =
             ta.generate_ecdsa_p256_keypair(rpc_test_mode).map_err(|e| {
-                km_error_to_binder_status(
+                km_error_to_rpc_binder_status(
                     e,
                     "VmRemotelyProvisionedComponent::generateEcdsaP256KeyPair",
                 )
@@ -119,7 +132,7 @@ impl IRemotelyProvisionedComponent for VmRemotelyProvisionedComponent {
             .map(|k| kmr_rpc::MacedPublicKey { maced_key: k.macedKey.clone() })
             .collect();
         ta.generate_cert_req_v2(kmr_keys_to_sign, challenge).map_err(|e| {
-            km_error_to_binder_status(
+            km_error_to_rpc_binder_status(
                 e,
                 "VmRemotelyProvisionedComponent::generateCertificateRequestV2",
             )
