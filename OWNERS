@@ -8,3 +8,5 @@ ncbray@google.com
 oarbildo@google.com
 thurston@google.com
 aliceywang@google.com
+
+per-file ipc_manager_desktop.rs = file:trusty/user/desktop:main:/SECURITY_OWNERS
