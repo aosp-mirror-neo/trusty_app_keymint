@@ -28,7 +28,8 @@ use super::secure_deletion_secret_manager::VmSecureDeletionSecretManager;
 use super::secureclock::VmSecureClock;
 use super::trusted_hal;
 use crate::{
-    SharedSddManager, TrustyKeys, TrustyLegacyKeyBlobHandler, TrustyMonotonicClock, TrustyRng,
+    CertSignInfo, SharedSddManager, TrustyKeys, TrustyLegacyKeyBlobHandler, TrustyMonotonicClock,
+    TrustyRng,
 };
 use alloc::boxed::Box;
 use alloc::rc::Rc;
@@ -151,7 +152,11 @@ fn device_impl(rpc: Arc<VmTrustyRpc>, hw_crypto_key: HwCryptoKey) -> device::Imp
 
     device::Implementation {
         keys: Box::new(VmRetrieveKeyMaterial::new(hw_crypto_key)),
-        sign_info: None,
+        // Using CertSignInfo to provide a software-based non-Google key for signing
+        // attestations in RKP-only environments as a fallback when the RKP server is unreachable.
+        // This is required because the Security VM running on QEMU currently lacks
+        // internet connectivity, which prevents RKP provisioning.
+        sign_info: Some(Box::new(CertSignInfo)),
         #[cfg(feature = "vm_provisioning_via_hal")]
         attest_ids: None,
         #[cfg(not(feature = "vm_provisioning_via_hal"))]
