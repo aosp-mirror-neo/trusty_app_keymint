@@ -41,10 +41,10 @@ use fragile::Fragile;
 use hwcrypto_thal::HwCryptoKey;
 use kmr_common::{km_err, vec_try};
 use kmr_crypto_boring::{aes::BoringAes, hmac::BoringHmac};
-use kmr_ta::{device, HardwareInfo, KeyMintTa, RpcInfo, RpcInfoV3};
+use kmr_ta::{HardwareInfo, KeyMintTa, RpcInfo, RpcInfoV3, device};
 use kmr_wire::keymint::{BootInfo, VerifiedBootState};
 use rpcbinder::RpcServer;
-use tipc::{service_dispatcher, wrap_service, Manager, PortCfg};
+use tipc::{Manager, PortCfg, service_dispatcher, wrap_service};
 use vmm_obj::get_vmm_obj;
 use zerocopy::FromBytes;
 
@@ -82,7 +82,7 @@ fn boot_info_from_dt() -> KmResult<BootInfo> {
                 SecureHwCommunicationFailed,
                 "Unknown device_state value: {:?}",
                 device_state_cstr
-            ))
+            ));
         }
     };
 
@@ -97,7 +97,7 @@ fn boot_info_from_dt() -> KmResult<BootInfo> {
                 SecureHwCommunicationFailed,
                 "Unknown verified_boot_state value: {:?}",
                 vb_state_cstr
-            ))
+            ));
         }
     };
 
