@@ -49,13 +49,10 @@ fn keymint_ta(
     imp: crypto::Implementation,
     dev: kmr_ta::device::Implementation,
 ) -> KeyMintTa {
-    KeyMintTa::new_allowing_versions(
-        hw_info,
-        rpc_info,
-        imp,
-        dev,
-        vec![kmr_ta::KeyMintHalVersion::V4, kmr_ta::KeyMintHalVersion::V5],
-    )
+    let mut config = kmr_ta::Config::default();
+    config.allowed_aidl_versions =
+        vec![kmr_ta::KeyMintHalVersion::V4, kmr_ta::KeyMintHalVersion::V5];
+    KeyMintTa::new_with_config(hw_info, rpc_info, imp, dev, config)
 }
 
 /// Main loop handler for the TEE KeyMint TA.
