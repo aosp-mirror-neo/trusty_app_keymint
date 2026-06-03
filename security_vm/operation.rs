@@ -20,6 +20,7 @@ use alloc::{rc::Rc, vec::Vec};
 use android_hardware_security_keymint::aidl::android::hardware::security::keymint::{
     HardwareAuthToken::HardwareAuthToken,
     IKeyMintOperation::{BnKeyMintOperation, IKeyMintOperation},
+    ErrorCode::ErrorCode,
 };
 use android_hardware_security_secureclock::aidl::android::hardware::security::secureclock::TimeStampToken::TimeStampToken;
 use android_hardware_security_keymint::binder::{self, Status};
@@ -27,12 +28,14 @@ use core::cell::{RefCell, RefMut};
 use fragile::Fragile;
 use kmr_hal_conversions::{failed_conversion, Innto, TryInnto};
 use kmr_ta::KeyMintTa;
+use kmr_ta::operation::OpHandle;
+use std::sync::Mutex;
 use super::common::km_error_to_binder_status;
 
 /// Implementation of the `IKeyMintOperation` binder for KeyMint.
 pub(super) struct VmKeyMintOperation {
     km_ta: Fragile<Rc<RefCell<KeyMintTa>>>,
-    op_handle: kmr_ta::operation::OpHandle,
+    op_handle: Mutex<Option<OpHandle>>,
 }
 
 impl binder::Interface for VmKeyMintOperation {}
@@ -43,7 +46,7 @@ impl VmKeyMintOperation {
         km_ta: Fragile<Rc<RefCell<KeyMintTa>>>,
         op_handle: i64,
     ) -> binder::Strong<dyn IKeyMintOperation> {
-        let service = Self { km_ta, op_handle: kmr_ta::operation::OpHandle(op_handle) };
+        let service = Self { km_ta, op_handle: Mutex::new(Some(OpHandle(op_handle))) };
         BnKeyMintOperation::new_binder(service, binder::BinderFeatures::default())
     }
 
@@ -54,6 +57,28 @@ impl VmKeyMintOperation {
                 Some("KeyMintTa TA is already borrowed; re-entrant call detected!"),
             )
         })
+    }
+
+    fn check_handle(&self) -> binder::Result<OpHandle> {
+        (*self.op_handle.lock().unwrap()).ok_or_else(|| {
+            Status::new_service_specific_error_str(
+                ErrorCode::INVALID_OPERATION_HANDLE.0,
+                Some("op_handle is no longer valid"),
+            )
+        })
+    }
+
+    fn take_handle(&self) -> binder::Result<OpHandle> {
+        self.op_handle.lock().unwrap().take().ok_or_else(|| {
+            Status::new_service_specific_error_str(
+                ErrorCode::INVALID_OPERATION_HANDLE.0,
+                Some("op_handle is no longer valid"),
+            )
+        })
+    }
+
+    fn invalidate_handle(&self) {
+        *self.op_handle.lock().unwrap() = None;
     }
 }
 
@@ -71,8 +96,11 @@ impl IKeyMintOperation for VmKeyMintOperation {
 
         let mut ta = self.try_borrow_ta()?;
 
-        ta.op_update_aad(self.op_handle, input, wire_auth_token, wire_timestamp_token)
-            .map_err(|e| km_error_to_binder_status(e, "VmKeyMintOperation::updateAad"))
+        ta.op_update_aad(self.check_handle()?, input, wire_auth_token, wire_timestamp_token)
+            .map_err(|e| {
+                self.invalidate_handle();
+                km_error_to_binder_status(e, "VmKeyMintOperation::updateAad")
+            })
     }
 
     fn update(
@@ -88,8 +116,12 @@ impl IKeyMintOperation for VmKeyMintOperation {
 
         let mut ta = self.try_borrow_ta()?;
 
-        ta.op_update(self.op_handle, input, wire_auth_token, wire_timestamp_token)
-            .map_err(|e| km_error_to_binder_status(e, "VmKeyMintOperation::update"))
+        ta.op_update(self.check_handle()?, input, wire_auth_token, wire_timestamp_token).map_err(
+            |e| {
+                self.invalidate_handle();
+                km_error_to_binder_status(e, "VmKeyMintOperation::update")
+            },
+        )
     }
 
     fn finish(
@@ -108,7 +140,7 @@ impl IKeyMintOperation for VmKeyMintOperation {
         let mut ta = self.try_borrow_ta()?;
 
         ta.op_finish(
-            self.op_handle,
+            self.take_handle()?,
             input,
             signature,
             wire_auth_token,
@@ -121,7 +153,7 @@ impl IKeyMintOperation for VmKeyMintOperation {
     fn abort(&self) -> binder::Result<()> {
         let mut ta = self.try_borrow_ta()?;
 
-        ta.op_abort(self.op_handle)
+        ta.op_abort(self.take_handle()?)
             .map_err(|e| km_error_to_binder_status(e, "VmKeyMintOperation::abort"))
     }
 }
