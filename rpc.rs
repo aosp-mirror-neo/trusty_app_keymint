@@ -18,41 +18,65 @@
 
 use crate::secure_storage_manager;
 use hwbcc::{get_bcc, sign_data, HwBccMode, SigningAlgorithm, HWBCC_MAX_RESP_PAYLOAD_LENGTH};
-use hwkey::{Hwkey, KdfVersion};
-use kmr_common::{crypto, rpc_err, vec_try, Error};
+use kmr_common::{crypto, rpc_err, Error};
 use kmr_ta::device::{
     CsrSigningAlgorithm, DiceInfo, PubDiceArtifacts, RetrieveRpcArtifacts, RpcV2Req,
 };
 use kmr_ta::rkp::serialize_cbor;
 use kmr_wire::{cbor::value::Value, rpc};
 
-// This matches the value of kMasterKeyDerivationData in
-// trusty/user/app/keymaster/trusty_remote_provisioning_context.cpp
-const HBK_KEY_DERIVATION_DATA: &[u8] = b"RemoteKeyProvisioningMasterKey";
+/// Wrapper for UDS certificate requirements.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RequireUdsCertificates(pub bool);
 
-// SignerName is a string identifier that indicates both the signing authority
-// as well as the format of the UdsCertChain
-const SIGNER_NAME: &str = "GSMIRkpSecp384r1";
+pub struct TrustyRpc {
+    /// A randomly generated, ephemeral key for HMAC operations.
+    /// When KeyMint is running in a VM, this key is generated once upon instantiation
+    /// (usually once per-boot).
+    ephemeral_hmac_key: [u8; 32],
+    /// SignerName is a string identifier that indicates both the signing
+    /// authority as well as the format of the UdsCertChain.
+    uds_signer_name: &'static str,
+    /// Return errors if UDS certificates are not configured.
+    require_uds_certificates: RequireUdsCertificates,
+}
 
-pub struct TrustyRpc;
+impl TrustyRpc {
+    /// Create a new `TrustyRpc` with the default `GSMIRkpSecp384r1` UDS signer
+    /// name.
+    pub fn new(rng: &mut dyn crypto::Rng) -> Self {
+        Self::new_with_signer_name(rng, "GSMIRkpSecp384r1", RequireUdsCertificates(false))
+    }
+
+    /// Create a new `TrustyRpc` with the provided `uds_signer_name`.
+    pub fn new_with_signer_name(
+        rng: &mut dyn crypto::Rng,
+        uds_signer_name: &'static str,
+        require_uds_certificates: RequireUdsCertificates,
+    ) -> Self {
+        let mut ephemeral_hmac_key = [0u8; 32];
+        rng.fill_bytes(&mut ephemeral_hmac_key);
+        Self { ephemeral_hmac_key, uds_signer_name, require_uds_certificates }
+    }
+}
 
 impl RetrieveRpcArtifacts for TrustyRpc {
     fn derive_bytes_from_hbk(
         &self,
-        hkdf: &dyn crypto::Hkdf,
-        context: &[u8],
-        output_len: usize,
+        _hkdf: &dyn crypto::Hkdf,
+        _context: &[u8],
+        _output_len: usize,
     ) -> Result<Vec<u8>, Error> {
-        let hwkey_session =
-            Hwkey::open().map_err(|e| rpc_err!(Failed, "failed to connect to Hwkey: {:?}", e))?;
-        let mut key_buf = vec_try![0u8; output_len]?;
-        hwkey_session
-            .derive_key_req()
-            .unique_key()
-            .kdf(KdfVersion::Version(1))
-            .derive(HBK_KEY_DERIVATION_DATA, key_buf.as_mut_slice())
-            .map_err(|e| rpc_err!(Failed, "failed to derive hardware backed key: {:?}", e))?;
-        hkdf.hkdf(&[], &key_buf, context, output_len)
+        Err(rpc_err!(Failed, "HBK is not needed for KeyMint; See b/450507881 for more details."))
+    }
+
+    fn compute_hmac_sha256(
+        &self,
+        hmac: &dyn crypto::Hmac,
+        _hkdf: &dyn crypto::Hkdf,
+        input: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        crypto::hmac_sha256(hmac, &self.ephemeral_hmac_key, input)
     }
 
     fn get_dice_info<'a>(&self, _test_mode: rpc::TestMode) -> Result<DiceInfo, Error> {
@@ -68,13 +92,17 @@ impl RetrieveRpcArtifacts for TrustyRpc {
                     .map(|cert| Value::Bytes(cert.encoded_certificate))
                     .collect::<Vec<_>>();
                 serialize_cbor(&Value::Map(vec![(
-                    Value::Text(SIGNER_NAME.to_string()),
+                    Value::Text(self.uds_signer_name.to_string()),
                     Value::Array(encoded_certs),
                 )]))
             }
             Err(err) => {
-                log::warn!("Failed to read UDS certificates: {:?}", err);
-                serialize_cbor(&Value::Map(Vec::new()))
+                log::warn!("Failed to read UDS certificates: {err:?}");
+                if self.require_uds_certificates.0 {
+                    Err(rpc_err!(Failed, "Failed to read UDS certificates {:?}", err))
+                } else {
+                    serialize_cbor(&Value::Map(Vec::new()))
+                }
             }
         }?;
         let pub_dice_artifacts =

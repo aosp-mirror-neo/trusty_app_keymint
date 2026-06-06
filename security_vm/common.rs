@@ -16,16 +16,15 @@
 
 //! Provides common utility functions for error handling and type conversion.
 
-use android_hardware_security_see_storage::binder::{self, ExceptionCode};
-use core::array::TryFromSliceError;
+use android_hardware_security_keymint::binder::Status;
 use core::debug_assert;
 use core::fmt::{Debug, Display};
-use kmr_common::{km_err, km_verr, Error};
+use kmr_common::{km_err, Error, ErrorKind};
 use kmr_wire::keymint::ErrorCode;
-use log::warn;
+use log::{error, warn};
 
 /// A convenient type alias for `Result<T, kmr_common::Error>`.
-pub(crate) type KmResult<T> = Result<T, Error>;
+pub type KmResult<T> = Result<T, Error>;
 
 /// A helper trait to add contextual information to an error, reducing boilerplate.
 pub(super) trait Context<T> {
@@ -47,38 +46,11 @@ pub(super) trait Context<T> {
     }
 }
 
-/// Implementation to convert `TryFromSliceError` errors.
-impl<T> Context<T> for Result<T, TryFromSliceError> {
-    fn with_context<C, F>(self, context: F) -> KmResult<T>
-    where
-        C: Display,
-        F: FnOnce() -> C,
-    {
-        self.map_err(|e| {
-            km_err!(InvalidArgument, "{}: failed to convert slice to array: {}", context(), e)
-        })
-    }
-}
-
-/// Implementation to convert `binder::Status` errors.
-impl<T> Context<T> for Result<T, binder::Status> {
-    fn with_context<C, F>(self, context: F) -> KmResult<T>
-    where
-        C: Display,
-        F: FnOnce() -> C,
-    {
-        self.map_err(|e| {
-            let error_code = match e.exception_code() {
-                ExceptionCode::ILLEGAL_ARGUMENT => ErrorCode::InvalidArgument,
-                _ => ErrorCode::SecureHwCommunicationFailed,
-            };
-            km_verr!(error_code, "{}: {:?}", context(), e)
-        })
-    }
-}
-
-/// Implementation to convert `binder::StatusCode` errors.
-impl<T> Context<T> for Result<T, binder::StatusCode> {
+// Generic implementation for any Result whose error type implements `Debug`.
+impl<T, E> Context<T> for Result<T, E>
+where
+    E: Debug,
+{
     fn with_context<C, F>(self, context: F) -> KmResult<T>
     where
         C: Display,
@@ -88,29 +60,8 @@ impl<T> Context<T> for Result<T, binder::StatusCode> {
     }
 }
 
-/// Implementation to add more context to an existing `kmr_common::Error` if possible.
-///
-/// Note: Context can only be prepended to error variants that already contain a
-/// message string, such as `Error::Hal` and `Error::Rpc`. For other variants,
-/// this is a no-op.
-impl<T> Context<T> for KmResult<T> {
-    fn with_context<C, F>(self, context: F) -> KmResult<T>
-    where
-        C: Display,
-        F: FnOnce() -> C,
-    {
-        self.map_err(|e| match e {
-            // Only variants with a `String` can be easily updated.
-            Error::Hal(error_code, s) => Error::Hal(error_code, format!("{}: {}", context(), s)),
-            Error::Rpc(error_code, s) => Error::Rpc(error_code, format!("{}: {}", context(), s)),
-            // Other variants do not store a message, so context cannot be added.
-            other => other,
-        })
-    }
-}
-
 /// Retries a fallible operation up to a definite number of times.
-pub(crate) fn retry_definite<F, T, E>(
+pub(super) fn retry_definite<F, T, E>(
     total_attempts: usize,
     mut operation: F,
     context: &str,
@@ -121,8 +72,7 @@ where
 {
     debug_assert!(
         total_attempts > 0,
-        "retry_definite must be called with at least one attempt: {}",
-        total_attempts
+        "retry_definite must be called with at least one attempt: {total_attempts}"
     );
     for i in 1..total_attempts {
         match operation() {
@@ -136,7 +86,7 @@ where
 }
 
 /// Retries a fallible operation indefinitely until it succeeds.
-pub(crate) fn retry_indefinite<F, T, E>(mut operation: F, context: &str) -> Result<T, E>
+pub(super) fn retry_indefinite<F, T, E>(mut operation: F, context: &str) -> Result<T, E>
 where
     F: FnMut() -> Result<T, E>,
     E: Debug,
@@ -147,4 +97,17 @@ where
             Err(e) => warn!("Attempt to '{context}' failed: {e:?}. Retrying indefinitely..."),
         }
     }
+}
+
+pub(super) fn km_error_to_binder_status(e: Error, context: &str) -> Status {
+    error!("failed in {}: {:?}", context, e);
+
+    let error_code = match e.kind() {
+        ErrorKind::Hal(code, _) => *code as i32,
+        ErrorKind::Alloc(_) => ErrorCode::MemoryAllocationFailed as i32,
+        ErrorKind::Cbor(_) | ErrorKind::Der(_) => ErrorCode::InvalidArgument as i32,
+        _ => ErrorCode::UnknownError as i32,
+    };
+
+    Status::new_service_specific_error_str(error_code, Some(context))
 }

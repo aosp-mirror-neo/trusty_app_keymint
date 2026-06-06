@@ -17,9 +17,14 @@
 //! This library implements the functionality used by the KeyMint Trusty
 //! application.
 
+mod attestation_ids;
 mod consts;
 mod ffi_bindings;
-mod ipc_manager;
+mod ipc_manager_common;
+#[cfg(feature = "desktop_trusty")]
+mod ipc_manager_desktop;
+#[cfg(not(feature = "desktop_trusty"))]
+mod ipc_manager_tee;
 mod key_wrapper;
 mod keybox;
 // Trusty should not lint generated code
@@ -32,20 +37,23 @@ mod rpc;
 mod secure_deletion_secret_manager;
 mod secure_storage_manager;
 #[cfg(feature = "security_vm_km_w_trusted_hal")]
-mod security_vm;
+pub mod security_vm;
 
-pub use ipc_manager::handle_port_connections;
+#[cfg(feature = "desktop_trusty")]
+pub use ipc_manager_desktop::handle_port_connections;
+#[cfg(not(feature = "desktop_trusty"))]
+pub use ipc_manager_tee::handle_port_connections;
+
 pub use key_wrapper::{TrustyAes, TrustyStorageKeyWrapper};
-pub use keys::legacy::TrustyLegacyKeyBlobHandler;
 pub use keys::TrustyKeys;
+pub use keys::legacy::TrustyLegacyKeyBlobHandler;
 pub use monotonic_clock::TrustyMonotonicClock;
 pub use rng::TrustyRng;
-pub use rpc::TrustyRpc;
+pub use rpc::{RequireUdsCertificates, TrustyRpc};
 pub use secure_deletion_secret_manager::{SharedSddManager, TrustySecureDeletionSecretManager};
-pub use secure_storage_manager::{AttestationIds, CertSignInfo};
+pub use secure_storage_manager::{AttestationIds, AttestationIdsNonEmpty, CertSignInfo};
 
-#[cfg(feature = "security_vm_km_w_trusted_hal")]
-pub use security_vm::VmSecureDeletionSecretManager;
+pub use attestation_ids::VariantAgnosticAttestIds;
 
 use storage::Port;
 const SS_PORT: Port =

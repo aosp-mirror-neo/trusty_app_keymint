@@ -21,6 +21,7 @@ MANIFEST := $(LOCAL_DIR)/manifest.json
 MODULE_SRCS += \
 	$(LOCAL_DIR)/src/main.rs \
 
+MODULE_RUST_EDITION := 2021
 MODULE_CRATE_NAME := keymint_commservice_trusted_app
 
 MODULE_LIBRARY_DEPS += \

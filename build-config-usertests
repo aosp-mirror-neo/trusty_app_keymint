@@ -16,4 +16,5 @@
 
 [
     porttest("com.android.trusty.rust.keymint.test").needs(storage_boot=True),
+    porttest("com.android.trusty.rust.trusty_clock.test")
 ]

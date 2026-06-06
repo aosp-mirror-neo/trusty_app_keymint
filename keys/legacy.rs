@@ -296,6 +296,7 @@ impl TrustyLegacyKeyBlobHandler {
                     }
                 }
             }
+            algo => return Err(km_err!(InvalidKeyBlob, "unrecognized algorithm {algo:?}")),
         };
 
         Ok(keyblob::PlaintextKeyBlob { characteristics, key_material })
@@ -327,10 +328,10 @@ impl keyblob::LegacyKeyHandler for TrustyLegacyKeyBlobHandler {
                 }
                 if let Some(sdd_mgr) = self.sdd_mgr.as_mut() {
                     if let Err(e) = sdd_mgr.delete_secret(SecureDeletionSlot(slot)) {
-                        error!("failed to delete SDD slot {:?} for legacy key: {:?}", slot, e);
+                        error!("failed to delete SDD slot {slot:?} for legacy key: {e:?}");
                     }
                 } else {
-                    error!("legacy key has SDD slot {:?} but no SDD mgr available!", slot);
+                    error!("legacy key has SDD slot {slot:?} but no SDD mgr available!");
                 }
             }
         }

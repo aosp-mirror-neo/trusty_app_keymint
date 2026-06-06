@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 //! Trusty implementation of `kmr_common::crypto::Rng`.
-use crate::ffi_bindings::trusty_rng_add_entropy;
 use kmr_common::crypto;
 
 /// [`crypto::Rng`] implementation for Trusty.
@@ -22,8 +21,8 @@ use kmr_common::crypto;
 pub struct TrustyRng;
 
 impl crypto::Rng for TrustyRng {
-    fn add_entropy(&mut self, data: &[u8]) {
-        trusty_rng_add_entropy(data);
+    fn add_entropy(&mut self, _data: &[u8]) {
+        // Neither Trusty nor BoringSSL accept entropy donations; a TRNG is used instead
     }
     fn fill_bytes(&mut self, dest: &mut [u8]) {
         openssl::rand::rand_bytes(dest).unwrap(); // safe: BoringSSL's RAND_bytes() never fails

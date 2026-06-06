@@ -19,7 +19,6 @@
 #[allow(non_upper_case_globals)]
 #[allow(non_camel_case_types)]
 #[allow(unused)]
-#[allow(deref_nullptr)] // https://github.com/rust-lang/rust-bindgen/issues/1651
 mod sys {
     include!(env!("BINDGEN_INC_FILE"));
 }
@@ -27,19 +26,8 @@ mod sys {
 use core::mem;
 use kmr_common::try_to_vec;
 use kmr_wire::legacy::InnerSerialize;
-use log::{error, warn};
+use log::error;
 use tipc::{Deserialize, Handle, Serialize, Serializer, TipcError};
-
-/// Add entropy to Trusty's RNG.
-pub fn trusty_rng_add_entropy(data: &[u8]) {
-    let rc = unsafe {
-        // Safety: `data` is a valid slice
-        sys::trusty_rng_add_entropy(data.as_ptr(), data.len())
-    };
-    if rc != 0 {
-        warn!("trusty_rng_add_entropy() failed, {}", rc)
-    }
-}
 
 pub(crate) const KEYBOX_PORT: &[u8; 28] = sys::KEYBOX_PORT;
 
@@ -112,25 +100,25 @@ impl Deserialize for KeyboxUnwrapResp {
     const MAX_SERIALIZED_SIZE: usize = KEYBOX_RESP_MAX_SIZE;
     fn deserialize(bytes: &[u8], _handles: &mut [Option<Handle>]) -> Result<Self, Self::Error> {
         let (cmd, bytes) = <u32>::deserialize(bytes).map_err(|e| {
-            error!("received error when deserializing cmd: {:?}", e);
+            error!("received error when deserializing cmd: {e:?}");
             TipcError::UnknownError
         })?;
         if cmd != (sys::keybox_cmd_KEYBOX_CMD_UNWRAP | sys::keybox_cmd_KEYBOX_CMD_RSP_BIT) {
-            error!("Keybox unwrap deserialization received wrong cmd: {:?}", cmd);
+            error!("Keybox unwrap deserialization received wrong cmd: {cmd:?}");
             return Err(TipcError::UnknownError);
         }
 
         let (status, bytes) = <u32>::deserialize(bytes).map_err(|e| {
-            error!("received error when deserializing status: {:?}", e);
+            error!("received error when deserializing status: {e:?}");
             TipcError::UnknownError
         })?;
         if status != sys::keybox_status_KEYBOX_STATUS_SUCCESS {
-            error!(" Keybox unwrap cmd failed: {:?}", status);
+            error!(" Keybox unwrap cmd failed: {status:?}");
             return Err(TipcError::UnknownError);
         }
 
         let (unwrapped_keybox_len, bytes) = <u64>::deserialize(bytes).map_err(|e| {
-            error!("received error when deserializing status: {:?}", e);
+            error!("received error when deserializing status: {e:?}");
             TipcError::UnknownError
         })?;
         if unwrapped_keybox_len as usize != bytes.len() {
@@ -143,7 +131,7 @@ impl Deserialize for KeyboxUnwrapResp {
         }
 
         let unwrapped_keybox = try_to_vec(bytes).map_err(|e| {
-            error!("received error when trying to copy unwrapped keybox into vector: {:?}", e);
+            error!("received error when trying to copy unwrapped keybox into vector: {e:?}");
             TipcError::AllocError
         })?;
 

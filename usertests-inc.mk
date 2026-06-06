@@ -15,5 +15,5 @@
 
 TRUSTY_RUST_USER_TESTS += \
 	trusty/user/app/keymint \
+	trusty/user/app/keymint/see/keymint/libs/lib-trusty-clock \
 	trusty/user/app/keymint/unauthorized_test_app \
-

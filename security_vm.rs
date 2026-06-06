@@ -17,8 +17,22 @@
 //! Regroups operations executing only in KeyMint Security VM.
 
 mod common;
+mod commservice;
+mod hmac;
+mod ipc_manager;
+mod keymint_device;
+mod operation;
+mod provisioning;
+mod remotely_provisioned_component;
+mod retrieve_key_material;
+mod rpc;
 mod secret_file;
 mod secure_deletion_secret_manager;
+mod secureclock;
+mod storage_session;
 mod trusted_hal;
 
-pub use secure_deletion_secret_manager::VmSecureDeletionSecretManager;
+pub use ipc_manager::start_keymint_ta;
+
+pub(crate) use provisioning::AttestationIds;
+pub(crate) use storage_session::VmStorageSession;

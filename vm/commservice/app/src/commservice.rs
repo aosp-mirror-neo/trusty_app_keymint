@@ -111,6 +111,9 @@ service_dispatcher! {
     }
 }
 
+const PORT_COUNT: usize = 1;
+const MAX_CONNECTION_COUNT: usize = 2;
+
 pub fn main_loop() -> Result<(), TipcError> {
     info!("Hello from KeyMint CommService TA!");
     let service = KeymintTrustyComm::new_binder();
@@ -126,7 +129,7 @@ pub fn main_loop() -> Result<(), TipcError> {
     dispatcher
         .add_service(Rc::new(direct), cfg)
         .expect("failed to add direct KeymintCommService to dispatcher");
-    Manager::<_, _, 1, 1>::new_with_dispatcher(dispatcher, [])
+    Manager::<_, _, PORT_COUNT, MAX_CONNECTION_COUNT>::new_with_dispatcher(dispatcher, [])
         .expect("Manager could not be created")
         .run_event_loop()
 }

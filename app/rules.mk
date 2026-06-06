@@ -24,6 +24,7 @@ MANIFEST := $(LOCAL_DIR)/manifest.json
 MODULE_SRCS += \
 	$(LOCAL_DIR)/../main.rs \
 
+MODULE_RUST_EDITION := 2021
 MODULE_CRATE_NAME := keymint_app
 
 MODULE_LIBRARY_DEPS += \
@@ -46,15 +47,33 @@ MODULE_RUSTFLAGS += \
 	--cfg 'feature="with_hwwsk_support"'
 endif
 
-ifeq ($(KEYMINT_TRUSTY_VM),nonsecure)
+ifeq (true,$(call TOBOOL,$(KEYMINT_PROVISIONING_VIA_HAL)))
 MODULE_RUSTFLAGS += \
-	--cfg 'feature="vm_nonsecure"'
+	--cfg 'feature="vm_provisioning_via_hal"'
+endif
+
+ifeq (true,$(call TOBOOL,$(KEYMINT_LATE_PROVISIONING)))
+MODULE_RUSTFLAGS += \
+	--cfg 'feature="attestation_ids_late_provisioning"'
 endif
 
 ifeq (true,$(call TOBOOL,$(KEYMINT_WITH_TRUSTED_HAL)))
 MODULE_RUSTFLAGS += \
 	--cfg 'feature="security_vm_km_w_trusted_hal"' \
 
+endif
+
+ifeq (true,$(call TOBOOL,$(KEYMINT_DESKTOP_TRUSTY)))
+MODULE_RUSTFLAGS += \
+	--cfg 'feature="desktop_trusty"'
+
+MODULE_LIBRARY_DEPS += \
+	trusty/user/desktop/lib/keymint_ta
+endif
+
+ifeq (true,$(call TOBOOL,$(KEYMINT_PRODUCT_VARIANT_AGNOSTIC_ID_ATTESTATION)))
+MODULE_RUSTFLAGS += \
+	--cfg 'feature="product_variant_agnostic_attestation"'
 endif
 
 MODULE_RUST_USE_CLIPPY := true

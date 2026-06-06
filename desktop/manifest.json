@@ -1,0 +1,22 @@
+{
+    "app_name": "keymint_desktop",
+    "uuid": "5f902ace-5e5c-4cd8-ae54-87b88c22ddaf",
+    "min_heap": 217088,
+    "min_stack": 65536,
+    "start_ports": [
+        {
+            "name": "com.android.trusty.keymaster",
+            "flags": {
+                "allow_ta_connect": false,
+                "allow_ns_connect": true
+            }
+        },
+        {
+            "name": "com.android.trusty.keymint",
+            "flags": {
+                "allow_ta_connect": false,
+                "allow_ns_connect": true
+            }
+        }
+    ]
+}

@@ -15,6 +15,7 @@
  */
 //! Trusty implementation of RetrieveKeyMaterial.
 
+use crate::consts::keys::TRUSTY_KM_WRAPPING_KEY_SIZE;
 use alloc::vec::Vec;
 use core::ffi::CStr;
 use core::mem::size_of;
@@ -27,9 +28,6 @@ pub(crate) mod legacy;
 /// Size of a key agreement key in bytes.
 const TRUSTY_KM_KAK_SIZE: usize = 32;
 
-/// Size of a key wrapping key in bytes.
-const TRUSTY_KM_WRAPPING_KEY_SIZE: usize = 16;
-
 /// Key slot identification; matches the value used in
 /// `OpenSSLKeymasterEnforcement::GetKeyAgreementKey` in `openssl_keymaster_enforcement.cpp` for
 /// back-compatibility.
@@ -37,7 +35,11 @@ const KM_KAK_SLOT_ID: &[u8] = b"com.android.trusty.keymint.kak\0";
 
 /// Key derivation input data; matches `kMasterKeyDerivationData` in `trusty_keymaster_context.cpp`
 /// for back-compatibility.
-const KM_KEY_DERIVATION_DATA: &[u8] = b"KeymasterMaster\0";
+#[cfg(feature = "root_kek_size_32")]
+const KM_KEY_DERIVATION_DATA: &[u8; TRUSTY_KM_WRAPPING_KEY_SIZE] =
+    b"KeymasterMaster\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+#[cfg(not(feature = "root_kek_size_32"))]
+const KM_KEY_DERIVATION_DATA: &[u8; TRUSTY_KM_WRAPPING_KEY_SIZE] = b"KeymasterMaster\0";
 
 /// Size of a `u32` value in bytes.
 const U32_SIZE: usize = core::mem::size_of::<u32>();

@@ -1,0 +1,6 @@
+{
+    "app_name": "trusty_clock_lib",
+    "uuid": "d3543d46-5018-4856-a2e6-42d48cd94d77",
+    "min_heap": 4096,
+    "min_stack":12288
+}
