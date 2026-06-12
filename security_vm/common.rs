@@ -19,7 +19,7 @@
 use android_hardware_security_keymint::binder::Status;
 use core::debug_assert;
 use core::fmt::{Debug, Display};
-use kmr_common::{km_err, Error, ErrorKind};
+use kmr_common::{Error, ErrorKind, km_err};
 use kmr_wire::keymint::ErrorCode;
 use log::warn;
 
