@@ -21,7 +21,7 @@ use core::debug_assert;
 use core::fmt::{Debug, Display};
 use kmr_common::{km_err, Error, ErrorKind};
 use kmr_wire::keymint::ErrorCode;
-use log::{error, warn};
+use log::warn;
 
 /// A convenient type alias for `Result<T, kmr_common::Error>`.
 pub type KmResult<T> = Result<T, Error>;
@@ -100,8 +100,6 @@ where
 }
 
 pub(super) fn km_error_to_binder_status(e: Error, context: &str) -> Status {
-    error!("failed in {}: {:?}", context, e);
-
     let error_code = match e.kind() {
         ErrorKind::Hal(code, _) => *code as i32,
         ErrorKind::Alloc(_) => ErrorCode::MemoryAllocationFailed as i32,
