@@ -1,7 +1,7 @@
 {
     "app_name": "keymint_desktop",
     "uuid": "5f902ace-5e5c-4cd8-ae54-87b88c22ddaf",
-    "min_heap": 217088,
+    "min_heap": 380928,
     "min_stack": 65536,
     "start_ports": [
         {
