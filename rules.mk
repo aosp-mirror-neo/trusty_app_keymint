@@ -87,6 +87,7 @@ MODULE_LIBRARY_DEPS += \
 	trusty/kernel/lib/shared/android_firmware \
 	trusty/user/app/keymint/see/keymint/libs/lib-hwcrypto-thal \
 	trusty/user/base/interface/commservice/aidl \
+	trusty/user/base/interface/dice/aidl \
 	trusty/user/base/interface/provisioning/aidl \
 	trusty/user/base/lib/secure-storage-aidl-wrapper-rust \
 	trusty/user/base/lib/service_manager/client \
