@@ -24,8 +24,8 @@ use android_trusty_vm_attestation::aidl::android::trusty::vm_attestation::IVmAtt
 };
 use android_trusty_vm_attestation::binder::{self, BinderFeatures, Interface, Status, Strong};
 use avf_attestation::{
-    generate_certificate_request, generate_ecdsa_p256_key_pair, request_attestation,
     AttestationOps, ClientVmAttestationParams, GenerateCertificateRequestParams,
+    generate_certificate_request, generate_ecdsa_p256_key_pair, request_attestation,
 };
 use log::trace;
 
@@ -77,7 +77,7 @@ impl<T: AttestationOps + 'static> IVmAttestation for VmAttestation<T> {
         )
         .map_err(|e| {
             Status::new_service_specific_error_str(
-                1,
+                e.to_rkp_service_specific_error_code(),
                 Some(format!("generateCertificateRequest failed: {e:?}")),
             )
         })?;
