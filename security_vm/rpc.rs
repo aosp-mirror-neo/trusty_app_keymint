@@ -17,13 +17,20 @@
 
 use super::common::KmResult;
 use alloc::sync::Arc;
-use hwbcc::{get_bcc, sign_data, HwBccMode, SigningAlgorithm, HWBCC_MAX_RESP_PAYLOAD_LENGTH};
+use dice_aidl::aidl::android::trusty::dice::IDice::IDice;
+use dice_aidl::binder;
 use kmr_common::{crypto, rpc_err};
 use kmr_ta::device::{
     CsrSigningAlgorithm, DiceInfo, PubDiceArtifacts, RetrieveRpcArtifacts, RpcV2Req,
 };
 use kmr_wire::rpc;
+use rpcbinder::RpcSession;
 use std::sync::Mutex;
+
+/// Establishes a new connection to the DICE service.
+fn get_dice_service() -> binder::Result<binder::Strong<dyn IDice>> {
+    RpcSession::new().setup_trusty_client(c"com.android.trusty.dice").map_err(binder::Status::from)
+}
 
 /// Implementation of RPC artifact retrieval for the Security VM environment.
 pub(super) struct VmTrustyRpc {
@@ -32,19 +39,30 @@ pub(super) struct VmTrustyRpc {
     hmac_key: [u8; 32],
     /// Buffer for UDS certificates.
     uds_certs: Mutex<Vec<u8>>,
+    /// Cached connection to the DICE service.
+    dice_service: Mutex<Option<binder::Strong<dyn IDice>>>,
 }
 
 impl VmTrustyRpc {
     pub(super) fn new(rng: &mut dyn crypto::Rng) -> Self {
         let mut hmac_key = [0u8; 32];
         rng.fill_bytes(&mut hmac_key);
-        Self { hmac_key, uds_certs: Mutex::new(Vec::new()) }
+        Self { hmac_key, uds_certs: Mutex::new(Vec::new()), dice_service: Mutex::new(None) }
     }
 
     /// Sets the CBOR-encoded UDS certificates
     pub(super) fn set_uds_certs(&self, certs: Vec<u8>) {
         let mut lock = self.uds_certs.lock().expect("Mutex poisoned");
         *lock = certs;
+    }
+
+    /// Gets the cached DICE service connection, establishing it if necessary.
+    fn get_dice_service(&self) -> binder::Result<binder::Strong<dyn IDice>> {
+        let mut lock = self.dice_service.lock().expect("Mutex poisoned");
+        if lock.is_none() {
+            *lock = Some(get_dice_service()?);
+        }
+        Ok(lock.as_ref().unwrap().clone())
     }
 }
 
@@ -74,10 +92,18 @@ impl RetrieveRpcArtifacts for SharedVmTrustyRpc {
     }
 
     fn get_dice_info<'a>(&self, _test_mode: rpc::TestMode) -> KmResult<DiceInfo> {
-        let mut bcc_buf = [0u8; HWBCC_MAX_RESP_PAYLOAD_LENGTH];
-        // Note: Test mode is ignored as this currently supports only IRPC V3.
-        let bcc = get_bcc(HwBccMode::Release, &mut bcc_buf)
-            .map_err(|e| rpc_err!(Failed, "failed to get DICE Info: {:?}", e))?;
+        let dice_service = self
+            .0
+            .get_dice_service()
+            .map_err(|e| rpc_err!(Failed, "failed to connect to DICE service: {:?}", e))?;
+
+        let dice_cert_chain = dice_service
+            .getDiceChain()
+            .map_err(|e| rpc_err!(Failed, "failed to get DICE chain: {:?}", e))?;
+
+        if dice_cert_chain.is_empty() {
+            return Err(rpc_err!(Failed, "Empty DICE chain"));
+        }
 
         let lock = self.0.uds_certs.lock().expect("Mutex poisoned");
 
@@ -90,8 +116,7 @@ impl RetrieveRpcArtifacts for SharedVmTrustyRpc {
             lock.clone()
         };
 
-        let pub_dice_artifacts =
-            PubDiceArtifacts { uds_certs: uds_certs_data, dice_cert_chain: bcc.to_vec() };
+        let pub_dice_artifacts = PubDiceArtifacts { uds_certs: uds_certs_data, dice_cert_chain };
         let dice_info = DiceInfo {
             pub_dice_artifacts,
             signing_algorithm: CsrSigningAlgorithm::EdDSA,
@@ -129,16 +154,18 @@ impl RetrieveRpcArtifacts for SharedVmTrustyRpc {
             }
         }
 
-        let mut cose_sign1_buf = [0u8; HWBCC_MAX_RESP_PAYLOAD_LENGTH];
-        // Note: Test mode is ignored as this currently supports only IRPC V3.
-        let cose_sign1 = sign_data(
-            HwBccMode::Release,
-            SigningAlgorithm::ED25519,
-            payload,
-            aad,
-            &mut cose_sign1_buf,
-        )
-        .map_err(|e| rpc_err!(Failed, "failed to get signed data: {:?}", e))?;
-        Ok(cose_sign1.to_vec())
+        let dice_service = self
+            .0
+            .get_dice_service()
+            .map_err(|e| rpc_err!(Failed, "failed to connect to DICE service: {:?}", e))?;
+
+        let cose_sign1 = dice_service
+            .sign(payload, aad)
+            .map_err(|e| rpc_err!(Failed, "failed to sign data: {:?}", e))?;
+
+        if cose_sign1.is_empty() {
+            return Err(rpc_err!(Failed, "Empty signature"));
+        }
+        Ok(cose_sign1)
     }
 }
