@@ -21,17 +21,23 @@ use log::debug;
 
 use crate::commservice::main_loop;
 
-fn log_formatter(record: &log::Record) -> String {
+fn log_formatter(record: &log::Record, writer: &mut dyn std::io::Write) -> std::io::Result<()> {
     // line number should be present, so keeping it simple by just returning a 0.
     let line = record.line().unwrap_or(0);
     let file = record.file().unwrap_or("unknown file");
-    format!("{}: keymint-comm: {}:{} {}\n", record.level(), file, line, record.args())
+    writer.write_fmt(format_args!(
+        "{}: keymint-comm: {}:{} {}\n",
+        record.level(),
+        file,
+        line,
+        record.args()
+    ))
 }
 
 fn main() {
     let config = trusty_log::TrustyLoggerConfig::default()
         .with_min_level(log::Level::Info)
-        .format(&log_formatter);
+        .format(log_formatter);
     trusty_log::init_with_config(config);
     debug!("KeyMint CommService TA...");
     main_loop().expect("KeyMint CommService TA quits unexpectedly.");
