@@ -26,7 +26,7 @@ use android_trusty_commservice::binder;
 use core::ffi::CStr;
 use log::info;
 use rpcbinder::RpcServer;
-use tipc::{service_dispatcher, wrap_service, Deserialize, Handle, Manager, PortCfg, TipcError};
+use tipc::{Deserialize, Handle, Manager, PortCfg, TipcError, service_dispatcher, wrap_service};
 use trusty_std::alloc::TryAllocFrom;
 
 const KEYMINT_COMMSERVICE_PORT: &str = "com.android.trusty.keymint.commservice";
@@ -100,6 +100,14 @@ impl ICommService for KeymintTrustyComm {
             full_rsp.extend_from_slice(current_rsp_content);
         }
         Ok(full_rsp)
+    }
+
+    fn echo(&self, _payload: &[u8]) -> binder::Result<Vec<u8>> {
+        info!("echo method not implemented for KeymintTrustyComm");
+        Err(binder::Status::new_exception_str(
+            binder::ExceptionCode::UNSUPPORTED_OPERATION,
+            Some("echo method not implemented"),
+        ))
     }
 }
 

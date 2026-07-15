@@ -82,4 +82,8 @@ impl ICommService for VmCommService {
 
         Ok(ta.process(req_data))
     }
+
+    fn echo(&self, payload: &[u8]) -> binder::Result<Vec<u8>> {
+        Ok(payload.to_vec())
+    }
 }
