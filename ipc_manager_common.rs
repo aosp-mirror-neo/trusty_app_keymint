@@ -530,7 +530,12 @@ impl Service for KMSecureService {
 mod tests {
     use super::*;
     use kmr_wire::{
-        keymint::{ErrorCode, VerifiedBootState},
+        AsCborValue, BeginRequest, EarlyBootEndedRequest, GenerateKeyRequest, PerformOpReq,
+        PerformOpResponse, PerformOpRsp, SetBootInfoRequest, UpdateRequest,
+        keymint::{
+            Algorithm, Digest, EcCurve, ErrorCode, KeyParam, KeyPurpose, NEXT_MESSAGE_SIGNAL_FALSE,
+            UNDEFINED_NOT_AFTER, UNDEFINED_NOT_BEFORE, VerifiedBootState,
+        },
         legacy::{self, InnerSerialize},
     };
     use test::{expect, skip};
@@ -973,5 +978,131 @@ mod tests {
             km_error_code.is_err(),
             "Shouldn't be able to call ConfigureBootPatchlevel a second time"
         );
+    }
+
+    fn send_req_get_rsp(session: &Handle, req: PerformOpReq) -> tipc::Result<PerformOpResponse> {
+        let req_data = req.into_vec().expect("Failed to serialize request");
+        session.send(&KMMessage(req_data))?;
+        let mut full_rsp = Vec::new();
+        let mut buf = [0; KEYMINT_MAX_BUFFER_LENGTH];
+        loop {
+            let msg: KMMessage = session.recv(&mut buf)?;
+            expect!(!msg.0.is_empty(), "Empty response fragment received");
+            let marker = msg.0[0];
+            full_rsp.extend_from_slice(&msg.0[1..]);
+            if marker == NEXT_MESSAGE_SIGNAL_FALSE {
+                break;
+            }
+        }
+        PerformOpResponse::from_slice(&full_rsp).map_err(|_| TipcError::InvalidData)
+    }
+
+    #[test]
+    fn test_unbounded_log_allocation_abort() {
+        if !cfg!(kmr_enabled) {
+            skip!("KeyMint Rust TA not configured");
+        }
+
+        let port = CString::try_new(KM_NS_TIPC_SRV_PORT).unwrap();
+        let session = Handle::connect(port.as_c_str()).unwrap();
+
+        // Initialize root of trust during early boot so key generation succeeds.
+        let initial_boot_req = PerformOpReq::SetBootInfo(SetBootInfoRequest {
+            verified_boot_key: vec![0u8; 32],
+            device_boot_locked: false,
+            verified_boot_state: VerifiedBootState::Unverified as i32,
+            verified_boot_hash: vec![0u8; 32],
+            boot_patchlevel: 20240401,
+        });
+        let _ = send_req_get_rsp(&session, initial_boot_req);
+
+        // Generate an EC Key to use for signing operations.
+        let gen_req = PerformOpReq::DeviceGenerateKey(GenerateKeyRequest {
+            key_params: vec![
+                KeyParam::Algorithm(Algorithm::Ec),
+                KeyParam::EcCurve(EcCurve::Curve25519),
+                KeyParam::Purpose(KeyPurpose::Sign),
+                KeyParam::Digest(Digest::None),
+                KeyParam::NoAuthRequired,
+                KeyParam::CertificateNotBefore(UNDEFINED_NOT_BEFORE),
+                KeyParam::CertificateNotAfter(UNDEFINED_NOT_AFTER),
+            ],
+            attestation_key: None,
+        });
+        let gen_rsp = send_req_get_rsp(&session, gen_req).expect("Failed to generate key");
+        expect!(gen_rsp.error_code == ErrorCode::Ok as i32, "Key generation failed");
+        let key_blob = match gen_rsp.rsp {
+            Some(PerformOpRsp::DeviceGenerateKey(rsp)) => rsp.ret.key_blob,
+            _ => panic!("Unexpected generate key response"),
+        };
+
+        // Fill up heap space fallibly using persistent Operation state.
+        // Opening 16 sign operations and accumulating 16,280 bytes per operation via 4 updates.
+        let mut handles = Vec::new();
+        for _ in 0..16 {
+            let begin_req = PerformOpReq::DeviceBegin(BeginRequest {
+                purpose: KeyPurpose::Sign,
+                key_blob: key_blob.clone(),
+                params: vec![KeyParam::Digest(Digest::None)],
+                auth_token: None,
+            });
+            if let Ok(resp) = send_req_get_rsp(&session, begin_req) {
+                if resp.error_code == ErrorCode::Ok as i32 {
+                    if let Some(PerformOpRsp::DeviceBegin(r)) = resp.rsp {
+                        handles.push(r.ret.op_handle);
+                    }
+                }
+            }
+        }
+
+        'prefill: for op_handle in &handles {
+            for _ in 0..4 {
+                let update_req = PerformOpReq::OperationUpdate(UpdateRequest {
+                    op_handle: *op_handle,
+                    input: vec![0u8; 4070],
+                    auth_token: None,
+                    timestamp_token: None,
+                });
+                match send_req_get_rsp(&session, update_req) {
+                    Ok(resp) if resp.error_code == ErrorCode::Ok as i32 => {}
+                    _ => break 'prefill, // Stop filling once memory allocation fails
+                }
+            }
+        }
+
+        // Mark early boot ended so SetBootInfo triggers the reject/log path.
+        let early_boot_rsp = send_req_get_rsp(
+            &session,
+            PerformOpReq::DeviceEarlyBootEnded(EarlyBootEndedRequest {}),
+        )
+        .expect("DeviceEarlyBootEnded IPC failed");
+        expect!(
+            early_boot_rsp.error_code == ErrorCode::Ok as i32,
+            "DeviceEarlyBootEnded failed with error code {}",
+            early_boot_rsp.error_code
+        );
+
+        // Send SetBootInfo with a 3800-byte verified_boot_key filled with 0xFF.
+        // Debug formatting verified_boot_key expands 5x (~19 KB string).
+        // Before fix: log_formatter uses format!() which aborts on heap exhaustion.
+        // After fix: SetBootInfo rejects gracefully without aborting the TA.
+        let boot_req = PerformOpReq::SetBootInfo(SetBootInfoRequest {
+            verified_boot_key: vec![0xFF; 3800],
+            device_boot_locked: false,
+            verified_boot_state: VerifiedBootState::Unverified as i32,
+            verified_boot_hash: Vec::new(),
+            boot_patchlevel: 0,
+        });
+
+        let rsp = send_req_get_rsp(&session, boot_req);
+        expect!(rsp.is_ok(), "SetBootInfo caused IPC disconnect / TA crash under heap pressure");
+        if let Ok(resp) = rsp {
+            expect!(
+                resp.error_code == ErrorCode::EarlyBootEnded as i32
+                    || resp.error_code == ErrorCode::MemoryAllocationFailed as i32,
+                "Expected EarlyBootEnded (-73) or MemoryAllocationFailed (-60), got {}",
+                resp.error_code
+            );
+        }
     }
 }
