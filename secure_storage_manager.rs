@@ -19,11 +19,11 @@ use crate::keybox;
 use crate::keymaster_attributes::{self, AttestationKey, UdsCerts};
 use alloc::{boxed::Box, format, string::String, vec::Vec};
 use kmr_common::{
+    Error,
     crypto::{self, KeyMaterial},
     km_err, try_to_vec, vec_try_with_capacity,
-    wire::keymint,
     wire::AttestationIdInfo,
-    Error,
+    wire::keymint,
 };
 use kmr_ta::device::{
     RetrieveAttestationIds, RetrieveCertSigningInfo, SigningAlgorithm, SigningKeyType,
@@ -290,8 +290,13 @@ pub(crate) fn clear_attestation_cert_chain(algorithm: SigningAlgorithm) -> Resul
 
 /// Saves the provided attestation IDs to secure storage.
 pub(crate) fn provision_attestation_ids(wrapper: AttestationIdsWrapper) -> Result<(), Error> {
-    let attest_ids: keymaster_attributes::AttestationIds = wrapper.into();
     let session = new_storage_session()?;
+    if let Some(existing_data) = session.read_all(KM_ATTESTATION_ID_FILENAME)? {
+        if !existing_data.is_empty() {
+            return Err(km_err!(InvalidArgument, "attestation IDs are already provisioned"));
+        }
+    }
+    let attest_ids: keymaster_attributes::AttestationIds = wrapper.into();
     session.write_protobuf(KM_ATTESTATION_ID_FILENAME, &attest_ids)?;
     session.commit()
 }
@@ -1011,6 +1016,26 @@ mod tests {
 
         let result = AttestationIdsNonEmpty.get_ids();
         expect!(matches!(result, Ok(None)), "get_ids() should return Ok(None), got {:?}", result);
+    }
+
+    // This test should be run manually as it writes to storage.
+    // #[test]
+    fn provision_attestation_ids_already_provisioned_fails() {
+        if check_attestation_id_file_exists() {
+            delete_attestation_id_file();
+        }
+
+        let mut attestation_ids = keymaster_attributes::AttestationIds::new();
+        attestation_ids.set_brand(b"brand 1".to_vec());
+        let wrapper = AttestationIdsWrapper::from(attestation_ids);
+
+        expect!(
+            provision_attestation_ids(wrapper.clone()).is_ok(),
+            "First provision should succeed"
+        );
+        expect!(provision_attestation_ids(wrapper).is_err(), "Second provision should fail");
+
+        delete_attestation_id_file();
     }
 
     #[test]
